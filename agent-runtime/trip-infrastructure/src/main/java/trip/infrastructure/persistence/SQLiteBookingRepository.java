@@ -13,11 +13,18 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
-/** 预订以报价编号为主键。更新时只写一次履约结果，不覆盖报价或延长有效期。 */
+/**
+ * 预订以报价编号为主键。更新时只写一次履约结果，不覆盖报价或延长有效期。
+ */
 final class SQLiteBookingRepository implements BookingRepository {
-    /** 与当前会话事务中的其他仓储共享连接。 */
+    /**
+     * 与当前会话事务中的其他仓储共享连接。
+     */
     private final Connection db;
-    /** 登记已完成审批的预订，供事务提交前检查关联会话版本。 */
+
+    /**
+     * 登记已完成审批的预订，供事务提交前检查关联会话版本。
+     */
     private final AggregateChanges changes;
 
     SQLiteBookingRepository(Connection db, AggregateChanges changes) {
@@ -38,7 +45,9 @@ final class SQLiteBookingRepository implements BookingRepository {
         }
     }
 
-    /** 从冻结的报价和可选订单恢复预订，核对报价编号与审批版本是否符合表中记录。 */
+    /**
+     * 从冻结的报价和可选订单恢复预订，核对报价编号与审批版本是否符合表中记录。
+     */
     private Booking restoreBooking(ResultSet row, String quoteId) throws SQLException {
         String order = row.getString("order_json");
         String quote = row.getString("quote_json");
@@ -49,7 +58,9 @@ final class SQLiteBookingRepository implements BookingRepository {
         return restored;
     }
 
-    /** 新报价按唯一编号插入。已有预订只允许写入一次处理结果，成功后登记关联变更。 */
+    /**
+     * 新报价按唯一编号插入。已有预订只允许写入一次处理结果，成功后登记关联变更。
+     */
     @Override
     public void save(String sessionId, Booking booking, long expectedVersion) {
         try {
@@ -78,14 +89,18 @@ final class SQLiteBookingRepository implements BookingRepository {
         }
     }
 
-    /** 更新前要求从版本 0 推进到 1，且提交的报价快照必须与原记录完全相同。 */
+    /**
+     * 更新前要求从版本 0 推进到 1，且提交的报价快照必须与原记录完全相同。
+     */
     private void verifyPendingQuote(Booking booking, long expectedVersion) {
         if (expectedVersion != 0 || booking.getVersion() != 1) throw stale();
         Booking current = find(booking.getQuoteId());
         if (current == null || current.getQuote() == null || !current.getQuote().equals(booking.getQuote())) throw stale();
     }
 
-    /** 将会话归属、待审批版本和订单为空一起放入更新条件，防止重复确认或取消。 */
+    /**
+     * 将会话归属、待审批版本和订单为空一起放入更新条件，防止重复确认或取消。
+     */
     private void writeOrder(String sessionId, Booking booking) throws SQLException {
         String sql = "UPDATE bookings SET version=1,order_json=? "
                 + "WHERE quote_id=? AND session_id=? AND version=0 AND order_json IS NULL";
@@ -97,7 +112,9 @@ final class SQLiteBookingRepository implements BookingRepository {
         }
     }
 
-    /** 只删除版本符合预期且已不再被所属会话引用的报价。 */
+    /**
+     * 只删除版本符合预期且已不再被所属会话引用的报价。
+     */
     @Override
     public void delete(String quoteId, long expectedVersion) {
         try {

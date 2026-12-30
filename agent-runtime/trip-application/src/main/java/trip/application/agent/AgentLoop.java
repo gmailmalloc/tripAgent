@@ -26,38 +26,60 @@ import java.util.stream.Collectors;
 
 import static trip.application.agent.ExecutionBudget.Stop;
 
-/** 规划模型可以提出动作或申请结束。Java 根据已执行的业务结果决定是否交付。 */
+/**
+ * 规划模型可以提出动作或申请结束。Java 根据已执行的业务结果决定是否交付。
+ */
 @Component
 public class AgentLoop {
-    /** 规划与意图识别、摘要共用模型调用策略，每轮额度由上下文传入。 */
+    /**
+     * 规划与意图识别、摘要共用模型调用策略，每轮额度由上下文传入。
+     */
     @Resource
     private ModelInvoker modelInvoker;
 
-    /** 在每次规划前判断能否继续，并按本轮授权和剩余额度筛选工具。 */
+    /**
+     * 在每次规划前判断能否继续，并按本轮授权和剩余额度筛选工具。
+     */
     @Resource
     private CompletionPolicy completionPolicy;
 
-    /** 检查工具结果能否覆盖用户要求，生成补查提示和最终答复。 */
+    /**
+     * 检查工具结果能否覆盖用户要求，生成补查提示和最终答复。
+     */
     @Resource
     private ResultValidator resultValidator;
 
-    /** 按当前工作副本创建执行器，避免不同会话共用候选和工具缓存。 */
+    /**
+     * 按当前工作副本创建执行器，避免不同会话共用候选和工具缓存。
+     */
     @Resource
     private ToolExecutorFactory toolExecutorFactory;
 
-    /** 限制本轮累计发出的工具请求数，包括同一批中的多次调用。 */
+    /**
+     * 限制本轮累计发出的工具请求数，包括同一批中的多次调用。
+     */
     @Resource
     private AgentLoopProperties properties;
 
-    /** 一次规划节点的出口。执行图根据结果转入工具节点、再次规划或结束本轮。 */
+    /**
+     * 一次规划节点的出口。执行图根据结果转入工具节点、再次规划或结束本轮。
+     */
     @Value
     @AllArgsConstructor(access = AccessLevel.PRIVATE)
     public static class Decision {
-        /** 模型提出的整批工具请求，交给工具节点校验和执行。 */
+        /**
+         * 模型提出的整批工具请求，交给工具节点校验和执行。
+         */
         private ActionData action;
-        /** 可向用户交付的答复，只有结束分支携带。 */
+
+        /**
+         * 可向用户交付的答复，只有结束分支携带。
+         */
         private String reply;
-        /** 要求模型带着缺失项重新规划，本次没有待执行的工具。 */
+
+        /**
+         * 要求模型带着缺失项重新规划，本次没有待执行的工具。
+         */
         private boolean repair;
 
         static Decision callTools(AiMessage response) {
@@ -94,17 +116,23 @@ public class AgentLoop {
         return Decision.finished(deliver(context, Stop.ANSWER, emit));
     }
 
-    /** 把当前可用工具、试算结果和待补查项组装为请求。模型据此决定下一步动作。 */
+    /**
+     * 把当前可用工具、试算结果和待补查项组装为请求。模型据此决定下一步动作。
+     */
     private AiMessage requestPlan(AgentContext context, ContextManager memory, int turn) throws Exception {
         context.progress(turn == 0 ? "正在规划候选方案…" : "正在根据结果调整下一步…");
         ChatRequest request = memory.request(completionPolicy.tools(context));
-        // 只有模型调用成功才消费反馈，失败后仍可从检查点恢复。
+        /*
+         * 只有模型调用成功才消费反馈，失败后仍可从检查点恢复。
+         */
         AiMessage response = modelInvoker.invoke(request, context.getResources());
         context.getSearch().consumeFeedback();
         return response;
     }
 
-    /** 模型申请结束时，若仍有规划轮次，允许针对未完成的要求再规划一次。补查原因由 {@link ResultValidator#feedback} 给出。 */
+    /**
+     * 模型申请结束时，若仍有规划轮次，允许针对未完成的要求再规划一次。补查原因由 {@link ResultValidator#feedback} 给出。
+     */
     private boolean requestCorrectionIfNeeded(AgentContext context, int turn) {
         String missing = resultValidator.feedback(context);
         if (!completionPolicy.hasPlanningTurn(turn + 1)) return false;
@@ -114,7 +142,9 @@ public class AgentLoop {
         return true;
     }
 
-    /** 先选取当前行程版本的可行试算，再验收并推送答复。模型的自由文本不直接对用户展示。 */
+    /**
+     * 先选取当前行程版本的可行试算，再验收并推送答复。模型的自由文本不直接对用户展示。
+     */
     public String deliver(AgentContext context, Stop reason, Consumer<AgentEvent> emit) {
         context.getSearch().select(context);
         String missing = resultValidator.feedback(context);
@@ -126,7 +156,9 @@ public class AgentLoop {
         return reply;
     }
 
-    /** 保留提前停止的原因。正常结束时再区分要求未满足、方案冲突和成功交付。 */
+    /**
+     * 保留提前停止的原因。正常结束时再区分要求未满足、方案冲突和成功交付。
+     */
     private Stop deliveryReason(AgentContext context, Stop reason, String missing) {
         if (reason != Stop.ANSWER) return reason;
         if (missing != null) return Stop.MISSING;
@@ -143,11 +175,15 @@ public class AgentLoop {
     }
 
     private void emitReply(String reply, Consumer<AgentEvent> emit) {
-        // 只有已验收文字可进入 SSE，进度在整个执行期间单独推送。
+        /*
+         * 只有已验收文字可进入 SSE，进度在整个执行期间单独推送。
+         */
         for (String part : reply.split("(?<=[。！？\\n])")) emit.accept(AgentEvent.delta(part));
     }
 
-    /** 先校验整批 ID 和额度。所有只读任务成功后才合并，串行写操作仍独占一个图节点。 */
+    /**
+     * 先校验整批 ID 和额度。所有只读任务成功后才合并，串行写操作仍独占一个图节点。
+     */
     public void execute(AgentContext context, ContextManager memory,
                         ActionData action, Set<String> ids) throws InterruptedException {
         AiMessage response = action.getMessage();
@@ -165,7 +201,9 @@ public class AgentLoop {
         memory.record(response, observations);
     }
 
-    /** 试算会修改工作副本，必须单独调用。混合批次逐项返回拒绝回执，整批均不执行。 */
+    /**
+     * 试算会修改工作副本，必须单独调用。混合批次逐项返回拒绝回执，整批均不执行。
+     */
     private List<Outcome<?>> executeExclusive(ToolExecutor executor, List<ToolExecutionRequest> calls)
             throws InterruptedException {
         boolean invalidBatch = calls.size() > 1;
@@ -179,7 +217,9 @@ public class AgentLoop {
         return observations;
     }
 
-    /** 在预占额度前检查总数及请求 ID，防止批内或跨批重复导致回执无法配对。 */
+    /**
+     * 在预占额度前检查总数及请求 ID，防止批内或跨批重复导致回执无法配对。
+     */
     private Set<String> validateBatch(List<ToolExecutionRequest> calls, Set<String> previousIds) {
         if (previousIds.size() + calls.size() > properties.getMaxCalls()) {
             throw new BizException(400, "本次工具次数过多，请缩小调整范围。", BizException.Kind.TURN_LIMIT);

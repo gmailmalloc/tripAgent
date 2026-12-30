@@ -10,7 +10,9 @@ import java.nio.file.Path;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 模型决策来自固定脚本，工具、路由、试算、审批和 SQLite 全部走真实实现。 */
+/**
+ * 模型决策来自固定脚本，工具、路由、试算、审批和 SQLite 全部走真实实现。
+ */
 class ColaTurnTest {
     @TempDir Path dir;
 
@@ -62,7 +64,9 @@ class ColaTurnTest {
                     break;
                 case 13:
                     assertFalse(s.getSummary().getMemory().getFacts().get(1).isActive());
-                    // 旧口味已被更新和撤销，摘要不得重新从原消息提取另一条同义偏好。
+                    /*
+                     * 旧口味已被更新和撤销，摘要不得重新从原消息提取另一条同义偏好。
+                     */
                     assertTrue(s.getMessages().get(2).isSkipMemory());
                     assertTrue(s.getMessages().get(20).isSkipMemory());
                     assertTrue(s.getMessages().get(24).isSkipMemory());

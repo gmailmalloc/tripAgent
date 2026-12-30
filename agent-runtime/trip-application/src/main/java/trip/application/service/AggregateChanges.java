@@ -16,21 +16,37 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** 一次本地事务的写入记录。统一检查单独调用仓储和整轮提交两种路径。 */
+/**
+ * 一次本地事务的写入记录。统一检查单独调用仓储和整轮提交两种路径。
+ */
 public final class AggregateChanges {
     private final TravelPolicy policy;
 
     public AggregateChanges(TravelPolicy policy) { this.policy = policy; }
 
-    /** 每个会话首次写入前的状态。即使同一事务内重复保存，也以最初状态为准。 */
+    /**
+     * 每个会话首次写入前的状态。即使同一事务内重复保存，也以最初状态为准。
+     */
     private final Map<String, ChatSession> previous = new HashMap<>();
-    /** 本事务涉及的会话编号，用于提交前逐一核对引用。 */
+
+    /**
+     * 本事务涉及的会话编号，用于提交前逐一核对引用。
+     */
     private final Set<String> owners = new HashSet<>();
-    /** 行程聚合的任意改动，包括只刷新饭店推荐。 */
+
+    /**
+     * 行程聚合的任意改动，包括只刷新饭店推荐。
+     */
     private final Set<String> changedTrips = new HashSet<>();
-    /** 仅记录日程、试算或票务变化，用于判断原预订锁定的方案是否被改动。 */
+
+    /**
+     * 仅记录日程、试算或票务变化，用于判断原预订锁定的方案是否被改动。
+     */
     private final Set<String> changedItineraries = new HashSet<>();
-    /** 预订发生变化的报价编号，供判断关联会话是否也要推进版本。 */
+
+    /**
+     * 预订发生变化的报价编号，供判断关联会话是否也要推进版本。
+     */
     private final Set<String> changedBookings = new HashSet<>();
 
     public void sessionSaved(String id, ChatSession before) {
@@ -41,7 +57,9 @@ public final class AggregateChanges {
     public void tripUpdated(String sessionId, String tripId, boolean itineraryChanged) {
         owners.add(sessionId);
         changedTrips.add(tripId);
-        // 饭店推荐更新也会使检查点失效，但不改变已确认的房票订单。
+        /*
+         * 饭店推荐更新也会使检查点失效，但不改变已确认的房票订单。
+         */
         if (itineraryChanged) changedItineraries.add(tripId);
     }
 
@@ -50,11 +68,16 @@ public final class AggregateChanges {
         changedBookings.add(quoteId);
     }
 
-    /** 所有写入就绪后再检查，允许同一事务先写引用、再创建被引用的聚合。 */
+    /**
+     * 所有写入就绪后再检查，允许同一事务先写引用、再创建被引用的聚合。
+     */
     public void finish(ChatSessionRepository sessions, TripRepository trips, BookingRepository bookings) {
         for (String id : owners) {
             ChatSession current = sessions.find(id);
-            if (current == null) continue; // 会话已整体删除
+            /*
+             * 会话已整体删除时，跳过后续关联校验。
+             */
+            if (current == null) continue;
             ChatSession before = previous.getOrDefault(id, current);
             protectLockedBooking(before, current, bookings);
             verifyNewQuote(before, current, trips, bookings);
@@ -62,7 +85,9 @@ public final class AggregateChanges {
         }
     }
 
-    /** 换行程、换报价或修改已报价行程时，检查旧预订是否仍锁定方案。 */
+    /**
+     * 换行程、换报价或修改已报价行程时，检查旧预订是否仍锁定方案。
+     */
     private void protectLockedBooking(ChatSession before, ChatSession current, BookingRepository bookings) {
         if (before == null || before.getQuoteId() == null) return;
         boolean changed = changedItineraries.contains(before.getTripId())
@@ -74,7 +99,9 @@ public final class AggregateChanges {
             throw new BizException(409, "不能覆盖待确认或已生效的预订及其行程。");
     }
 
-    /** 会话首次关联或切换报价时，核对新预订与行程、票务和金额是否一致。 */
+    /**
+     * 会话首次关联或切换报价时，核对新预订与行程、票务和金额是否一致。
+     */
     private void verifyNewQuote(ChatSession before, ChatSession current, TripRepository trips, BookingRepository bookings) {
         String quoteId = current.getQuoteId();
         if (quoteId == null || before != null && quoteId.equals(before.getQuoteId())) return;
@@ -83,7 +110,9 @@ public final class AggregateChanges {
         BookingService.verifyAssociation(policy, booking, plan);
     }
 
-    // 关联聚合独立更新时使旧检查点失效，联合提交只推进一次会话版本。
+    /**
+     * 关联聚合独立更新时使旧检查点失效，联合提交只推进一次会话版本。
+     */
     private void advanceIndependentChange(String id, ChatSession current, ChatSessionRepository sessions) {
         if (previous.containsKey(id)) return;
         if (changedTrips.contains(current.getTripId()) || changedBookings.contains(current.getQuoteId())) {

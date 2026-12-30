@@ -51,8 +51,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- *  离线回放由 Spring 完成依赖注入与初始化，避免启动 Web 容器或读取线上凭据。
- **/
+ * 离线回放由 Spring 完成依赖注入与初始化，避免启动 Web 容器或读取线上凭据。
+ */
 public final class OfflineBeans {
     private static final trip.infrastructure.gatewayimpl.SimulationCatalog CATALOG =
             trip.infrastructure.gatewayimpl.SimulationCatalog.load();

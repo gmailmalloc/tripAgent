@@ -13,10 +13,14 @@ import java.util.Map;
 
 import static trip.application.intent.IntentProposal.Type.*;
 
-/** 连接模型提案与执行路由。校验通过后返回候选行程和偏好，由后续节点决定何时应用。 */
+/**
+ * 连接模型提案与执行路由。校验通过后返回候选行程和偏好，由后续节点决定何时应用。
+ */
 @Component
 public class IntentValidator {
-    /** 先处理无法确定的意图，再检查修改范围，计算行程差异并核实授权，最后校验偏好变更。 */
+    /**
+     * 先处理无法确定的意图，再检查修改范围，计算行程差异并核实授权，最后校验偏好变更。
+     */
     public ValidatedIntent validate(IntentProposal request, AgentContext state, String text) {
         Trip base = state.getTrip();
         MemorySnapshot memory = state.getSummary().getMemory();
@@ -37,7 +41,9 @@ public class IntentValidator {
         return type == CREATE_TRIP || type == MODIFY_TRIP || type == OPTIMIZE_TRIP;
     }
 
-    /** 按意图限定写入范围，阻止查票、查询或报价请求附带行程变更。 */
+    /**
+     * 按意图限定写入范围，阻止查票、查询或报价请求附带行程变更。
+     */
     private void validateScope(IntentProposal request, Trip base) {
         if (canEditTrip(request.getType())) return;
         if (request.getType() == RECOMMEND_FOOD) {
@@ -48,7 +54,9 @@ public class IntentValidator {
             throw new BizException("本轮不能夹带行程修改。");
     }
 
-    /** 推荐饭店时只允许补齐缺失的目的地，已有城市和其他行程条件保持不变。 */
+    /**
+     * 推荐饭店时只允许补齐缺失的目的地，已有城市和其他行程条件保持不变。
+     */
     private void validateRestaurantScope(IntentProposal request, Trip base) {
         TripChanges changes = request.getChanges();
         TripChanges city = new TripChanges(changes == null ? null : changes.getDestination(),
@@ -65,7 +73,9 @@ public class IntentValidator {
             throw new BizException("推荐偏好必须来自可用选项。");
     }
 
-    /** 用当前用户消息的编号和原文校验偏好操作，只读请求不能改写偏好。 */
+    /**
+     * 用当前用户消息的编号和原文校验偏好操作，只读请求不能改写偏好。
+     */
     private MemorySnapshot applyPreferences(IntentProposal request, AgentContext state, MemorySnapshot memory, String text) {
         IntentProposal.Type type = request.getType();
         if (request.getMemoryOperations().isEmpty()) {

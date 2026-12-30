@@ -7,7 +7,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
-import trip.application.executor.ChatTurnHandler;
+import trip.application.executor.TripChatExecutor;
 import trip.bootstrap.TripProperties;
 import trip.bootstrap.WebConfiguration;
 import trip.infrastructure.llm.ModelConfig;
@@ -15,8 +15,8 @@ import trip.infrastructure.llm.ModelConfig;
 import java.nio.file.Path;
 
 /**
- *  保留原有真实 HTTP、并发、断连测试，仅替换内嵌服务器启动方式。
- **/
+ * 保留原有真实 HTTP、并发、断连测试，仅替换内嵌服务器启动方式。
+ */
 final class WebTestServer implements AutoCloseable {
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
@@ -25,19 +25,19 @@ final class WebTestServer implements AutoCloseable {
     static class TestWeb {}
 
     private final Path db;
-    private final ChatTurnHandler handler;
+    private final TripChatExecutor chatExecutor;
     private ServletWebServerApplicationContext context;
 
-    WebTestServer(Path db, ChatTurnHandler handler) {
+    WebTestServer(Path db, TripChatExecutor chatExecutor) {
         this.db = db;
-        this.handler = handler;
+        this.chatExecutor = chatExecutor;
     }
 
     void start() {
         SpringApplication app = new SpringApplication(TestWeb.class);
         app.addInitializers(ctx -> {
             ConfigurableListableBeanFactory beans = ctx.getBeanFactory();
-            beans.registerSingleton("chatService",handler);
+            beans.registerSingleton("chatService", chatExecutor);
             beans.registerSingleton("policy", OfflineBeans.policy());
             beans.registerSingleton("agentSettings", OfflineBeans.settings());
             beans.registerSingleton("modelConfig",ModelConfig.of("http://localhost:9099", "离线模型", "mock"));

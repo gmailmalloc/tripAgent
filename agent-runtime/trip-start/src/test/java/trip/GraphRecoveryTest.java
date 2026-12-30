@@ -31,8 +31,8 @@ import static trip.client.json.Json.read;
 import static trip.client.json.Json.stringify;
 
 /**
- *  子 JVM 在 SQLite Saver 写成功之后直接退出，父进程只提供正式会话与尚未执行的模型响应。
- **/
+ * 子 JVM 在 SQLite Saver 写成功之后直接退出，父进程只提供正式会话与尚未执行的模型响应。
+ */
 @Timeout(45)
 class GraphRecoveryTest {
     @TempDir Path dir;

@@ -17,21 +17,38 @@ import java.util.List;
 import java.util.Properties;
 
 /**
- *  应用侧软窗口。CL100K 只作本地估计，GLM 的准确计数以供应商 usage 为准。
- **/
+ * 应用侧软窗口。CL100K 只作本地估计，GLM 的准确计数以供应商 usage 为准。
+ */
 @Value
 public class ContextBudgetManager implements TokenCountEstimator, JsonShape.FieldsOnly {
-    /** 一次模型请求的上下文总容量，单位为 Token。 */
+    /**
+     * 一次模型请求的上下文总容量，单位为 Token。
+     */
     private int capacity;
-    /** 为本次生成预留的输出空间，执行额度不足时还会进一步收紧。 */
+
+    /**
+     * 为本次生成预留的输出空间，执行额度不足时还会进一步收紧。
+     */
     private int output;
-    /** 为本地估算与实际分词差异保留的余量。 */
+
+    /**
+     * 为本地估算与实际分词差异保留的余量。
+     */
     private int margin;
-    /** 筛选近期对话时可使用的 Token 数。 */
+
+    /**
+     * 筛选近期对话时可使用的 Token 数。
+     */
     private int history;
-    /** 保留工具请求和回执的目标上限，最新批次必须成组保留。 */
+
+    /**
+     * 保留工具请求和回执的目标上限，最新批次必须成组保留。
+     */
     private int tools;
-    /** 向模型投放已提取偏好事实时的 Token 上限。 */
+
+    /**
+     * 向模型投放已提取偏好事实时的 Token 上限。
+     */
     private int summary;
 
     private static final Encoding TOKENIZER = Encodings.newLazyEncodingRegistry().getEncoding(EncodingType.CL100K_BASE);
@@ -64,12 +81,14 @@ public class ContextBudgetManager implements TokenCountEstimator, JsonShape.Fiel
                 Integer.parseInt(values.getProperty("trip.budget.summary")));
     }
 
-    /** 从窗口容量中扣除预留输出和安全余量，得到单次请求的输入上限。 */
+    /**
+     * 从窗口容量中扣除预留输出和安全余量，得到单次请求的输入上限。
+     */
     public int getInputLimit() { return capacity - output - margin; }
 
     /**
-     *  把 tools、调用参数、消息外层 JSON 一起估算。额外留出聊天模板开销。
-     **/
+     * 把 tools、调用参数、消息外层 JSON 一起估算。额外留出聊天模板开销。
+     */
     public int estimateRequest(ChatRequest request, AgentSettings settings) {
         return estimateTokenCountInText(Json.stringify(ChatPayload.request(request.modelName(), request, settings))) + settings.getMessageOverhead();
     }

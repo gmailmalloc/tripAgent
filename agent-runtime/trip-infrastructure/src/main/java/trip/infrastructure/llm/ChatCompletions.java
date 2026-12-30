@@ -36,24 +36,37 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  */
 @Component("modelGateway")
 public class ChatCompletions implements ModelGateway {
-    /** 当前模型地址、模型名和服务端凭据。 */
+    /**
+     * 当前模型地址、模型名和服务端凭据。
+     */
     @Resource
     private ModelConfig config;
 
-    /** 模型连接和读取超时的来源，实际等待还受本轮剩余时间限制。 */
+    /**
+     * 模型连接和读取超时的来源，实际等待还受本轮剩余时间限制。
+     */
     @Resource
     private ModelOptions options;
 
-    /** 组装请求时按模型配置选择生成选项，与应用层的请求估算保持一致。 */
+    /**
+     * 组装请求时按模型配置选择生成选项，与应用层的请求估算保持一致。
+     */
     @Resource
     private AgentSettings settings;
 
-    /** 建立连接的超时上限，单位为毫秒。 */
+    /**
+     * 建立连接的超时上限，单位为毫秒。
+     */
     private int connectMs;
-    /** 单次阻塞读取的超时上限，整轮截止时间由调用方另外控制。 */
+
+    /**
+     * 单次阻塞读取的超时上限，整轮截止时间由调用方另外控制。
+     */
     private int readMs;
 
-    /** 启动时将配置时长转换为连接 API 使用的毫秒数，拒绝会导致无限等待的零值。 */
+    /**
+     * 启动时将配置时长转换为连接 API 使用的毫秒数，拒绝会导致无限等待的零值。
+     */
     @PostConstruct
     void initialize() {
         connectMs = Math.toIntExact(options.getConnectTimeout().toMillis());
@@ -92,7 +105,9 @@ public class ChatCompletions implements ModelGateway {
         }
     }
 
-    /** 用本轮剩余时间收紧连接和读取时限，关闭自动重定向，避免将授权请求转发到其他地址。 */
+    /**
+     * 用本轮剩余时间收紧连接和读取时限，关闭自动重定向，避免将授权请求转发到其他地址。
+     */
     private HttpURLConnection openConnection(long timeoutMillis) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) config.getEndpoint().toURL().openConnection(Proxy.NO_PROXY);
         connection.setInstanceFollowRedirects(false);
@@ -112,7 +127,9 @@ public class ChatCompletions implements ModelGateway {
         }
     }
 
-    /** 把供应商状态码转换成应用层错误类别，让调用方区分配置问题、限流和可重试的瞬时故障。 */
+    /**
+     * 把供应商状态码转换成应用层错误类别，让调用方区分配置问题、限流和可重试的瞬时故障。
+     */
     private BizException httpFailure(int status) {
         String prefix = "模型服务 HTTP " + status + "，";
         switch (status) {
@@ -133,7 +150,9 @@ public class ChatCompletions implements ModelGateway {
         return status == 408 || status == 500 || status == 502 || status == 503 || status == 504;
     }
 
-    /** 根据响应类型选择完整 JSON 或 SSE 解析路径，兼容未按流式请求返回分片的网关。 */
+    /**
+     * 根据响应类型选择完整 JSON 或 SSE 解析路径，兼容未按流式请求返回分片的网关。
+     */
     private Response readResponse(HttpURLConnection connection, Consumer<AgentEvent> emit)
             throws IOException, InterruptedException {
         try (BufferedReader in = new BufferedReader(new InputStreamReader(connection.getInputStream(), UTF_8))) {
@@ -143,12 +162,16 @@ public class ChatCompletions implements ModelGateway {
         }
     }
 
-    /** 两种响应共用同一个组装器，在返回前统一检查是否正常结束且内容完整。 */
+    /**
+     * 两种响应共用同一个组装器，在返回前统一检查是否正常结束且内容完整。
+     */
     private static Response read(BufferedReader in, boolean json, Consumer<AgentEvent> emit)
             throws IOException, InterruptedException {
         ResponseAssembler response = new ResponseAssembler(json, emit);
         if (json) {
-            // 兼容网关可能返回包含换行的完整 JSON。
+            /*
+             * 兼容网关可能返回包含换行的完整 JSON。
+             */
             response.accept(ChatJson.read(in));
         } else {
             response.readEvents(in);
@@ -156,19 +179,38 @@ public class ChatCompletions implements ModelGateway {
         return response.complete();
     }
 
-    /** 每次请求独占。收到结束原因后仍接收后续的用量分片，直到 [DONE] 或流结束。 */
+    /**
+     * 每次请求独占。收到结束原因后仍接收后续的用量分片，直到 [DONE] 或流结束。
+     */
     private static final class ResponseAssembler {
-        /** 完整响应读取 message，流式响应逐片读取 delta。 */
+        /**
+         * 完整响应读取 message，流式响应逐片读取 delta。
+         */
         private final boolean json;
-        /** 模型接口的文本事件接收器。规划时 ModelInvoker 忽略原始分片，由执行图另行交付验收后的答复。 */
+
+        /**
+         * 模型接口的文本事件接收器。规划时 ModelInvoker 忽略原始分片，由执行图另行交付验收后的答复。
+         */
         private final Consumer<AgentEvent> emit;
-        /** 暂存普通文本，首次收到工具调用时清空。 */
+
+        /**
+         * 暂存普通文本，首次收到工具调用时清空。
+         */
         private final StringBuilder text = new StringBuilder();
-        /** 按调用索引分别累积参数，允许多个函数的分片交错到达，最终按索引排序。 */
+
+        /**
+         * 按调用索引分别累积参数，允许多个函数的分片交错到达，最终按索引排序。
+         */
         private final Map<Integer,CallFragments> calls = new TreeMap<>();
-        /** 最近一次收到的用量统计，可能在正文结束之后单独返回。 */
+
+        /**
+         * 最近一次收到的用量统计，可能在正文结束之后单独返回。
+         */
         private Usage usage;
-        /** 完整 JSON 默认已结束，流式响应需收到正常结束原因或结束标记。 */
+
+        /**
+         * 完整 JSON 默认已结束，流式响应需收到正常结束原因或结束标记。
+         */
         private boolean finished;
 
         private ResponseAssembler(boolean json, Consumer<AgentEvent> emit) {
@@ -177,7 +219,9 @@ public class ChatCompletions implements ModelGateway {
             this.emit = emit;
         }
 
-        /** 逐行处理 SSE 数据，识别错误事件和结束标记。中断后停止继续组装。 */
+        /**
+         * 逐行处理 SSE 数据，识别错误事件和结束标记。中断后停止继续组装。
+         */
         private void readEvents(BufferedReader in)
                 throws IOException, InterruptedException {
             String line;
@@ -195,7 +239,9 @@ public class ChatCompletions implements ModelGateway {
             }
         }
 
-        /** 先记录用量，再处理首个候选的结束原因、工具增量和文本。只带用量的分片无需正文。 */
+        /**
+         * 先记录用量，再处理首个候选的结束原因、工具增量和文本。只带用量的分片无需正文。
+         */
         private void accept(CompletionChunk packet) throws InterruptedException {
             if (Thread.interrupted()) throw new InterruptedException();
             validatePacket(packet);
@@ -219,7 +265,9 @@ public class ChatCompletions implements ModelGateway {
             if (counts != null) usage = new Usage(counts.getPromptTokens(), counts.getCompletionTokens());
         }
 
-        /** 区分正常文本、工具调用、输出截断和输入超窗，截断内容不能当成完整动作执行。 */
+        /**
+         * 区分正常文本、工具调用、输出截断和输入超窗，截断内容不能当成完整动作执行。
+         */
         private void acceptFinishReason(String reason) {
             switch (reason == null ? "" : reason) {
                 case "": return;
@@ -236,7 +284,9 @@ public class ChatCompletions implements ModelGateway {
             }
         }
 
-        /** 首次出现工具调用时撤回先前文本。优先按分片索引归组，未提供索引时使用数组位置。 */
+        /**
+         * 首次出现工具调用时撤回先前文本。优先按分片索引归组，未提供索引时使用数组位置。
+         */
         private void appendCalls(Part part) {
             for (int position = 0; position < part.getToolCalls().size(); position++) {
                 if (calls.isEmpty() && !text.isEmpty()) {
@@ -249,14 +299,18 @@ public class ChatCompletions implements ModelGateway {
             }
         }
 
-        /** 仅在尚未出现工具请求时累计文本并通知调用方。 */
+        /**
+         * 仅在尚未出现工具请求时累计文本并通知调用方。
+         */
         private void appendText(String delta) {
             if (!calls.isEmpty() || delta == null || delta.isEmpty()) return;
             text.append(delta);
             emit.accept(AgentEvent.delta(delta));
         }
 
-        /** 确认响应完整后，按是否存在工具调用构造对应的模型消息，并附上本次实际用量。 */
+        /**
+         * 确认响应完整后，按是否存在工具调用构造对应的模型消息，并附上本次实际用量。
+         */
         private Response complete() {
             if (!finished || calls.isEmpty() && text.toString().isBlank())
                 throw new BizException(502, "模型没有给出完整回复，请重试。");
@@ -267,15 +321,20 @@ public class ChatCompletions implements ModelGateway {
     }
 
     /**
-     *  GLM / OpenAI 兼容接口可能交错返回多个函数的参数片段。
-     **/
+     * GLM / OpenAI 兼容接口可能交错返回多个函数的参数片段。
+     */
     private static final class CallFragments {
         private String id;
         private String name;
-        /** 同一函数的参数字符串可能分散在多个分片中，拼接完成后再交给工具层解析。 */
+
+        /**
+         * 同一函数的参数字符串可能分散在多个分片中，拼接完成后再交给工具层解析。
+         */
         private final StringBuilder arguments = new StringBuilder();
 
-        /** 保留分片中最近出现的非空编号和函数名，将参数片段依次追加。 */
+        /**
+         * 保留分片中最近出现的非空编号和函数名，将参数片段依次追加。
+         */
         void append(CallDelta part) {
             if (part == null) return;
             if (part.getId() != null && !part.getId().isEmpty()) id = part.getId();
@@ -285,7 +344,9 @@ public class ChatCompletions implements ModelGateway {
             if (function.getArguments() != null) arguments.append(function.getArguments());
         }
 
-        /** 核对调用编号和函数名，确保后续工具回执能与这次请求正确配对。 */
+        /**
+         * 核对调用编号和函数名，确保后续工具回执能与这次请求正确配对。
+         */
         ToolExecutionRequest complete() {
             if (id == null || id.isBlank() || name == null || name.isBlank()) {
                 throw new BizException(502, "模型缺少工具调用标识。", BizException.Kind.PROTOCOL);

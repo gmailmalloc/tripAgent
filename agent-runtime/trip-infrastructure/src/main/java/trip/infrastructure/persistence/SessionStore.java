@@ -22,28 +22,43 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 让三个独立仓储共享一次短事务。模型推理和供应商调用在事务之外。 */
+/**
+ * 让三个独立仓储共享一次短事务。模型推理和供应商调用在事务之外。
+ */
 @Repository("sessionGateway")
 public class SessionStore extends SessionAssembly {
-    /** 存放已提交的会话、行程和预订，与未提交任务的检查点库分开。 */
+    /**
+     * 存放已提交的会话、行程和预订，与未提交任务的检查点库分开。
+     */
     @Resource(name = "sessionDatabase")
     private Path database;
 
-    /** 在写入行程和核对预订关联时重新验证试算的计价依据。 */
+    /**
+     * 在写入行程和核对预订关联时重新验证试算的计价依据。
+     */
     @Resource
     private TravelPolicy policy;
 
-    /** 提供数据库遇到锁冲突时的最长等待时间。 */
+    /**
+     * 提供数据库遇到锁冲突时的最长等待时间。
+     */
     @Resource
     private AgentSettings settings;
 
-    /** 标记本应用创建的数据库，防止将其他已有业务库当作当前结构直接使用。 */
+    /**
+     * 标记本应用创建的数据库，防止将其他已有业务库当作当前结构直接使用。
+     */
     private static final int APPLICATION_ID = 20261230;
     private String jdbcUrl;
-    /** 为每条连接统一启用外键、锁等待和事务模式。 */
+
+    /**
+     * 为每条连接统一启用外键、锁等待和事务模式。
+     */
     private final SQLiteConfig options = new SQLiteConfig();
 
-    /** 启动时准备目录和连接参数，再在事务中确认数据库归属并建表。 */
+    /**
+     * 启动时准备目录和连接参数，再在事务中确认数据库归属并建表。
+     */
     @PostConstruct
     void initialize() throws IOException, SQLException {
         Path path = database.toAbsolutePath();
@@ -65,7 +80,9 @@ public class SessionStore extends SessionAssembly {
         }
     }
 
-    /** 开启外键约束，设置锁等待时限，使用 IMMEDIATE 模式在事务开始时申请写入权限。 */
+    /**
+     * 开启外键约束，设置锁等待时限，使用 IMMEDIATE 模式在事务开始时申请写入权限。
+     */
     private void configureConnections() {
         options.enforceForeignKeys(true);
         options.setBusyTimeout(settings.getBusyMs());
@@ -81,7 +98,9 @@ public class SessionStore extends SessionAssembly {
         T apply(Connection db) throws SQLException;
     }
 
-    /** 一次回调使用一条连接，成功后统一提交。失败时先回滚，再将仓储包装的异常还原为 SQL 异常。 */
+    /**
+     * 一次回调使用一条连接，成功后统一提交。失败时先回滚，再将仓储包装的异常还原为 SQL 异常。
+     */
     private <T> T inTransaction(SqlWork<T> work) throws SQLException {
         try (Connection db = open()) {
             db.setAutoCommit(false);
@@ -97,7 +116,9 @@ public class SessionStore extends SessionAssembly {
         }
     }
 
-    /** 回滚本身失败时，将异常附加到原始错误上，保留引发事务失败的原因。 */
+    /**
+     * 回滚本身失败时，将异常附加到原始错误上，保留引发事务失败的原因。
+     */
     private void rollback(Connection db, Throwable original) {
         try {
             db.rollback();
@@ -123,7 +144,9 @@ public class SessionStore extends SessionAssembly {
         });
     }
 
-    /** 历史列表只读取会话头并按更新时间倒序返回，无需加载全部问答和行程。 */
+    /**
+     * 历史列表只读取会话头并按更新时间倒序返回，无需加载全部问答和行程。
+     */
     @Override
     public List<Summary> summaries() throws SQLException {
         List<Summary> result = new ArrayList<>();
@@ -137,7 +160,9 @@ public class SessionStore extends SessionAssembly {
         return result;
     }
 
-    /** 先确认已有数据库可以使用，再写入应用标识并创建所需表。 */
+    /**
+     * 先确认已有数据库可以使用，再写入应用标识并创建所需表。
+     */
     private static void createSchema(Connection db) throws SQLException {
         try (Statement sql = db.createStatement()) {
             verifyDatabase(db, sql);
@@ -146,7 +171,9 @@ public class SessionStore extends SessionAssembly {
         }
     }
 
-    // 教学库只接收空库或同一应用的文件，校验必须在写入标识和建表之前完成。
+    /**
+     * 教学库只接收空库或同一应用的文件，校验必须在写入标识和建表之前完成。
+     */
     private static void verifyDatabase(Connection db, Statement sql) throws SQLException {
         try (ResultSet tables = sql.executeQuery("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1")) {
             if (!tables.next()) return;
@@ -157,7 +184,9 @@ public class SessionStore extends SessionAssembly {
         }
     }
 
-    /** 三个聚合独立保存版本，行程和预订通过外键归属会话，删除会话时级联清理。 */
+    /**
+     * 三个聚合独立保存版本，行程和预订通过外键归属会话，删除会话时级联清理。
+     */
     private static void createTables(Statement sql) throws SQLException {
         sql.execute("CREATE TABLE IF NOT EXISTS sessions ("
                 + "id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at REAL NOT NULL, "

@@ -11,53 +11,99 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 
-/** 每个应用上下文读取一次。外置 agent.properties 可只覆盖需要修改的键。 */
+/**
+ * 每个应用上下文读取一次。外置 agent.properties 可只覆盖需要修改的键。
+ */
 @Getter
 public final class AgentSettings {
-    /** 控制规划循环的结束条件、意图纠正和模型重试。 */
+    /**
+     * 控制规划循环的结束条件、意图纠正和模型重试。
+     */
     private final AgentLoopProperties loop;
-    /** 解析相对日期时，按此时区为模型提供当天日期。 */
+
+    /**
+     * 解析相对日期时，按此时区为模型提供当天日期。
+     */
     private final ZoneId zone;
-    /** 筛选近期上下文时最多读取的历史消息条数。 */
+
+    /**
+     * 筛选近期上下文时最多读取的历史消息条数。
+     */
     private final int historyMessages;
-    /** 意图识别和规划请求中最多附带的近期消息条数。 */
+
+    /**
+     * 意图识别和规划请求中最多附带的近期消息条数。
+     */
     private final int recentMessages;
-    /** 意图识别时每条历史消息最多保留的字符数。 */
+
+    /**
+     * 意图识别时每条历史消息最多保留的字符数。
+     */
     private final int excerptChars;
     private final int intentOutput;
-    /** 估算完整请求时，为聊天模板额外预留的 Token 数。 */
+
+    /**
+     * 估算完整请求时，为聊天模板额外预留的 Token 数。
+     */
     private final int messageOverhead;
-    /** 单批摘要允许的最大用户消息条数。 */
+
+    /**
+     * 单批摘要允许的最大用户消息条数。
+     */
     private final int summaryBatch;
     private final int summaryAge;
     private final int summaryTokens;
-    /** 摘要重试时允许附带的已有偏好上限，单位为 Token。 */
+
+    /**
+     * 摘要重试时允许附带的已有偏好上限，单位为 Token。
+     */
     private final int retryContext;
-    /** 摘要失败后，依据历史处理位置推进的消息条数安排重试。 */
+
+    /**
+     * 摘要失败后，依据历史处理位置推进的消息条数安排重试。
+     */
     private final int summaryDelay;
     private final int summaryAttempts;
     private final int summaryBase;
     private final int summaryExtra;
     private final int summaryCap;
-    /** 处理模型请求的工作线程数，与工具执行线程池分开配置。 */
+
+    /**
+     * 处理模型请求的工作线程数，与工具执行线程池分开配置。
+     */
     private final int modelWorkers;
     private final int toolWorkers;
-    /** 限制等待执行的工具任务数，避免请求无限积压。 */
+
+    /**
+     * 限制等待执行的工具任务数，避免请求无限积压。
+     */
     private final int toolQueue;
     private final int idleSeconds;
     private final int webWorkers;
     private final int mcpTimeout;
     private final int mcpExit;
     private final int busyMs;
-    /** 执行检查点的保留时间，单位为秒。 */
+
+    /**
+     * 执行检查点的保留时间，单位为秒。
+     */
     private final int checkpointTtl;
-    /** 清理过期检查点的间隔，单位为秒。 */
+
+    /**
+     * 清理过期检查点的间隔，单位为秒。
+     */
     private final int checkpointSweep;
     private final int requestBytes;
-    /** 流式响应的心跳间隔，单位为秒。 */
+
+    /**
+     * 流式响应的心跳间隔，单位为秒。
+     */
     private final int heartbeat;
     private final String offlineModel;
-    /** 按模型名称片段匹配需要显式关闭思考模式的模型。 */
+
+    /**
+     * 按模型名称片段匹配需要显式关闭思考模式的模型。
+     */
     private final List<String> thinkingDisabled;
 
     private AgentSettings(Properties values) {
@@ -117,7 +163,9 @@ public final class AgentSettings {
                 .map(String::trim).filter(s -> !s.isEmpty()).toList();
     }
 
-    /** 校验跨字段约束，确保至少有一次规划机会及一轮交付空间。 */
+    /**
+     * 校验跨字段约束，确保至少有一次规划机会及一轮交付空间。
+     */
     private void validateSettings() {
         if (loop.getMaxTurns() < 2 || loop.getModelRetries() < 0 || recentMessages > historyMessages
                 || requestBytes == Integer.MAX_VALUE || offlineModel.isBlank())
@@ -135,7 +183,9 @@ public final class AgentSettings {
         return value;
     }
 
-    /** 供纯 Java 入口读取和 Spring 相同的执行额度。 */
+    /**
+     * 供纯 Java 入口读取和 Spring 相同的执行额度。
+     */
     public static Properties executionDefaults() {
         Properties properties = new Properties();
         try {
@@ -146,7 +196,9 @@ public final class AgentSettings {
         }
     }
 
-    /** 先加载内置默认值，再合并外部配置。未知配置项直接报错，避免拼写错误悄悄生效。 */
+    /**
+     * 先加载内置默认值，再合并外部配置。未知配置项直接报错，避免拼写错误悄悄生效。
+     */
     public static AgentSettings load() {
         try {
             Properties settings = new Properties();

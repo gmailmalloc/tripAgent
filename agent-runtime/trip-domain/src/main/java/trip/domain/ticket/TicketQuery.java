@@ -9,8 +9,8 @@ import java.beans.ConstructorProperties;
 import java.time.LocalDate;
 
 /**
- *  查票的四个业务维度。仅由已登记的行程条件构造，模型不能另行指定人数或价格。
- **/
+ * 查票的四个业务维度。仅由已登记的行程条件构造，模型不能另行指定人数或价格。
+ */
 @Value
 public class TicketQuery {
     private String product;
@@ -30,7 +30,9 @@ public class TicketQuery {
         this.qty = qty;
     }
 
-    /** 限制可查询的日期范围和场次格式，场次可为全天或具体时分。 */
+    /**
+     * 限制可查询的日期范围和场次格式，场次可为全天或具体时分。
+     */
     private static void validateSession(LocalDate date, String session) {
         if (date.getYear() < 1 || date.getYear() > 9999 ||
                 !(Trip.ALL_DAY.equals(session) || session.matches("([01][0-9]|2[0-3]):[0-5][0-9]"))) {
@@ -38,7 +40,9 @@ public class TicketQuery {
         }
     }
 
-    /** 从当前行程派生门票产品、实际游览日、场次与人数，供票务网关查询。 */
+    /**
+     * 从当前行程派生门票产品、实际游览日、场次与人数，供票务网关查询。
+     */
     public static TicketQuery from(Trip trip) {
         if (trip.getQty() == null) throw new BizException("查询门票需要目的地、具体日期、天数和人数。");
         return new TicketQuery(trip.getProduct(), trip.getDate(), trip.getSession(), trip.getQty());

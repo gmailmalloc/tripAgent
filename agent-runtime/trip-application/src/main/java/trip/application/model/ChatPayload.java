@@ -17,11 +17,15 @@ import trip.domain.shared.Immutable;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 把 LangChain4j 消息适配为客户端协议。预算估算和发送共用同一个请求模型。 */
+/**
+ * 把 LangChain4j 消息适配为客户端协议。预算估算和发送共用同一个请求模型。
+ */
 public final class ChatPayload {
     private ChatPayload() {}
 
-    /** 统一组装消息、工具声明、输出上限及模型选项。估算请求大小和实际发送都从这里取值。 */
+    /**
+     * 统一组装消息、工具声明、输出上限及模型选项。估算请求大小和实际发送都从这里取值。
+     */
     public static CompletionRequest request(String model, ChatRequest request, AgentSettings settings) {
         List<Tool> tools = toolDefinitions(request.toolSpecifications());
         Option thinking = settings.disableThinking(model) ? new Option("disabled") : null;
@@ -30,7 +34,9 @@ public final class ChatPayload {
                 request.maxOutputTokens());
     }
 
-    /** 把当前允许的工具转为函数定义，意图提取等无工具请求省略此字段。 */
+    /**
+     * 把当前允许的工具转为函数定义，意图提取等无工具请求省略此字段。
+     */
     private static List<Tool> toolDefinitions(List<ToolSpecification> specifications) {
         if (specifications == null || specifications.isEmpty()) return null;
         List<Tool> definitions = new ArrayList<>();
@@ -45,7 +51,9 @@ public final class ChatPayload {
         return Immutable.list(payload);
     }
 
-    /** 按角色转换消息，工具回执通过调用 ID 与先前的模型请求对应。 */
+    /**
+     * 按角色转换消息，工具回执通过调用 ID 与先前的模型请求对应。
+     */
     private static Message toMessage(ChatMessage message) {
         if (message instanceof SystemMessage) return new TextMessage("system", ((SystemMessage) message).text());
         if (message instanceof UserMessage) return new TextMessage("user", ((UserMessage) message).singleText());
@@ -57,7 +65,9 @@ public final class ChatPayload {
         throw new IllegalArgumentException("不支持的模型消息类型");
     }
 
-    /** 保留模型发出的每次工具调用及原始参数，便于下一次请求重建完整的调用顺序。 */
+    /**
+     * 保留模型发出的每次工具调用及原始参数，便于下一次请求重建完整的调用顺序。
+     */
     private static AssistantMessage assistantMessage(AiMessage assistant) {
         List<Call> calls = new ArrayList<>();
         if (assistant.hasToolExecutionRequests()) {

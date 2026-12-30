@@ -7,13 +7,18 @@ import trip.domain.shared.Text;
 import java.beans.ConstructorProperties;
 
 /**
- *  来自用户的独立确认请求，不接收价格、库存或其他交易参数。
- **/
+ * 来自用户的独立确认请求，不接收价格、库存或其他交易参数。
+ */
 @Value
 public class BookingDecision {
-    /** 用户在报价面板选中的报价编号，防止旧页面的操作作用到新报价。 */
+    /**
+     * 用户在报价面板选中的报价编号，防止旧页面的操作作用到新报价。
+     */
     private String quoteId;
-    /** 用户是否明确同意这份报价，取消也要针对同一编号作出决定。 */
+
+    /**
+     * 用户是否明确同意这份报价，取消也要针对同一编号作出决定。
+     */
     private boolean approved;
 
     @ConstructorProperties({"quoteId", "approved"})

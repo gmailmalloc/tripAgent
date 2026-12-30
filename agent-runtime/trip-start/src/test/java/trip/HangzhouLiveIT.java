@@ -35,7 +35,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static trip.Wire.obj;
 import static trip.client.api.ToolContract.*;
 
-/** 显式启用才访问已配置的模型。只使用回放中的用户输入、预期路由和审批动作。 */
+/**
+ * 显式启用才访问已配置的模型。只使用回放中的用户输入、预期路由和审批动作。
+ */
 @EnabledIfSystemProperty(named = "trip.live", matches = "true")
 class HangzhouLiveIT {
     private final AtomicInteger requests = new AtomicInteger();

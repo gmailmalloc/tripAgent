@@ -12,7 +12,9 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 只用于协议断言和构造异常输入。业务行为测试使用对应 Java 模型。 */
+/**
+ * 只用于协议断言和构造异常输入。业务行为测试使用对应 Java 模型。
+ */
 public final class Wire {
     private Wire() {}
 
@@ -45,7 +47,9 @@ public final class Wire {
         return new ArrayList<>(Arrays.asList(values));
     }
 
-    /** 即使期望值为 null，也要求响应中存在该字段。 */
+    /**
+     * 即使期望值为 null，也要求响应中存在该字段。
+     */
     public static Object at(Object root, String path) {
         if (!path.startsWith("/")) throw new IllegalArgumentException(path);
         Object value = root;

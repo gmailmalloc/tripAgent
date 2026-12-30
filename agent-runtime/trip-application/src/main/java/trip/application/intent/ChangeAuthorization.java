@@ -13,29 +13,45 @@ import java.util.Objects;
 
 import static trip.application.intent.ChangeAuthorization.Field.*;
 
-/** 语义抽取交给模型。Java 只检查实际差异、授权作用域、值及其原文来源。 */
+/**
+ * 语义抽取交给模型。Java 只检查实际差异、授权作用域、值及其原文来源。
+ */
 public final class ChangeAuthorization {
-    /** 分别标识具体字段、调整备选方案的权限以及申请报价的权限。 */
+    /**
+     * 分别标识具体字段、调整备选方案的权限以及申请报价的权限。
+     */
     public enum Field {
         DESTINATION, START_DATE, DAYS, QTY, BUDGET, TICKET_NAME, TICKET_DAY, HOTEL_TIER, SCHEDULE,
         CHANGE_HOTEL, CHANGE_TICKET, CHANGE_SCHEDULE, QUOTE
     }
 
-    /** 区分同意修改、保留原值和明确拒绝，只有 ALLOW 可以支持实际变更。 */
+    /**
+     * 区分同意修改、保留原值和明确拒绝，只有 ALLOW 可以支持实际变更。
+     */
     public enum Effect { ALLOW, KEEP, DENY }
 
-    /** 模型为一项选择或授权提供的依据，包含授权方向、目标值和用户原文。 */
+    /**
+     * 模型为一项选择或授权提供的依据，包含授权方向、目标值和用户原文。
+     */
     @Value
     public static class Evidence {
         private Field field;
         private Effect effect;
-        /** 字段变更时填写目标值，仅授予调整权限或申请报价时为空。 */
+
+        /**
+         * 字段变更时填写目标值，仅授予调整权限或申请报价时为空。
+         */
         private String value;
-        /** 必须来自本轮输入的完整分句，保留否定和限定条件。 */
+
+        /**
+         * 必须来自本轮输入的完整分句，保留否定和限定条件。
+         */
         private String source;
     }
 
-    /** 每个授权项只接受一条证据，重复项交由上层纠正或澄清。 */
+    /**
+     * 每个授权项只接受一条证据，重复项交由上层纠正或澄清。
+     */
     private final EnumMap<Field, Evidence> entries = new EnumMap<>(Field.class);
 
     private ChangeAuthorization(List<Evidence> evidence, String user) {
@@ -47,7 +63,9 @@ public final class ChangeAuthorization {
         }
     }
 
-    /** 先核对证据出处，再分别检查行程差异与附加动作，最后排除保留原选项和允许替换之间的冲突。 */
+    /**
+     * 先核对证据出处，再分别检查行程差异与附加动作，最后排除保留原选项和允许替换之间的冲突。
+     */
     static void check(Trip before, Trip after, HotelTier previousTier, IntentProposal proposal, String user) {
         ChangeAuthorization auth = new ChangeAuthorization(proposal.getEvidence(), user);
         auth.checkTripChanges(before, after, proposal.getChanges());
@@ -57,7 +75,9 @@ public final class ChangeAuthorization {
         auth.rejectConflict(SCHEDULE, CHANGE_SCHEDULE);
     }
 
-    /** 比较聚合更新前后的实际值，对确有变化的字段核实授权。 */
+    /**
+     * 比较聚合更新前后的实际值，对确有变化的字段核实授权。
+     */
     private void checkTripChanges(Trip before, Trip after, TripChanges patch) {
         if (patch == null) return;
         change(DESTINATION, before.getDestination(), after.getDestination());
@@ -65,21 +85,29 @@ public final class ChangeAuthorization {
         change(DAYS, before.getDays(), after.getDays());
         change(QTY, before.getQty(), after.getQty());
         change(BUDGET, before.getBudget(), after.getBudget());
-        // 切换城市时清空的旧门票、未指定时默认的首日均由聚合根派生。
+        /*
+         * 切换城市时清空的旧门票、未指定时默认的首日均由聚合根派生。
+         */
         if (patch.getTicketName() != null) change(TICKET_NAME, before.getTicketName(), after.getTicketName());
         if (patch.getTicketDay() != null) change(TICKET_DAY, before.getTicketDay(), after.getTicketDay());
     }
 
-    /** 单独检查住宿档次、替换权限和申请报价。允许规划行程不会自动获得这些权限。 */
+    /**
+     * 单独检查住宿档次、替换权限和申请报价。允许规划行程不会自动获得这些权限。
+     */
     private void checkActions(HotelTier previousTier, IntentProposal proposal) {
         if (proposal.getHotelTier() != null && proposal.getHotelTier() != previousTier)
             require(HOTEL_TIER, proposal.getHotelTier().getValue());
-        // 首次编排 SCHEDULE 不授予重排既有日程的权限。
+        /*
+         * 首次编排 SCHEDULE 不授予重排既有日程的权限。
+         */
         for (IntentProposal.Adjust adjustment : proposal.getAlternatives()) require(adjustment.getPermission(), null);
         if (proposal.getType() == IntentProposal.Type.PREVIEW_QUOTE) require(QUOTE, null);
     }
 
-    /** 若要求保持原选项或拒绝变更，同时又允许对应的替换动作，阻止继续执行。 */
+    /**
+     * 若要求保持原选项或拒绝变更，同时又允许对应的替换动作，阻止继续执行。
+     */
     private void rejectConflict(Field selection, Field alternative) {
         Evidence choice = entries.get(selection);
         Evidence adjustment = entries.get(alternative);
@@ -92,7 +120,9 @@ public final class ChangeAuthorization {
         if (!Objects.equals(previous, proposed)) require(field, String.valueOf(proposed));
     }
 
-    /** 核对正向授权和目标值。目的地与门票名称还必须出现在所引用的原文中。 */
+    /**
+     * 核对正向授权和目标值。目的地与门票名称还必须出现在所引用的原文中。
+     */
     private void require(Field field, String value) {
         Evidence entry = entries.get(field);
         if (entry == null || entry.getEffect() != Effect.ALLOW || !Objects.equals(value, entry.getValue()))
@@ -101,7 +131,9 @@ public final class ChangeAuthorization {
             throw new BizException("地点或门票名称必须直接来自本轮原文。");
     }
 
-    /** 只允许完整分句，不能从一句话中间截出恰好相反的指令。 */
+    /**
+     * 只允许完整分句，不能从一句话中间截出恰好相反的指令。
+     */
     private static boolean isClause(String user, String source) {
         if (Text.isBlank(source)) return false;
         int start = user.indexOf(source);
@@ -120,7 +152,9 @@ public final class ChangeAuthorization {
     }
 
     private static boolean boundary(int codePoint) {
-        // 引号、括号、连字符不构成可独立截取的分句。
+        /*
+         * 引号、括号、连字符不构成可独立截取的分句。
+         */
         return Character.getType(codePoint) == Character.OTHER_PUNCTUATION;
     }
 }

@@ -6,16 +6,22 @@ import trip.application.graph.ActionData;
 import trip.application.tool.ToolExecutor.Outcome;
 import java.util.*;
 
-/** 一条 AI 消息与所有对应工具回执一起裁剪和恢复，避免出现孤立的调用 ID。 */
+/**
+ * 一条 AI 消息与所有对应工具回执一起裁剪和恢复，避免出现孤立的调用 ID。
+ */
 final class ToolContext {
-    /** 模型发出的整批动作与按请求顺序排列的回执，是上下文裁剪的最小单位。 */
+    /**
+     * 模型发出的整批动作与按请求顺序排列的回执，是上下文裁剪的最小单位。
+     */
     @Value
     static class Batch {
         private ActionData action;
         private List<String> observations;
         private int tokens;
 
-        /** 按原请求恢复工具回执的 ID 和名称，保证下一次模型请求中的消息配对。 */
+        /**
+         * 按原请求恢复工具回执的 ID 和名称，保证下一次模型请求中的消息配对。
+         */
         void appendTo(List<ChatMessage> target) {
             AiMessage message = action.getMessage();
             target.add(message);
@@ -30,16 +36,27 @@ final class ToolContext {
     }
 
     private final ContextBudgetManager budget;
-    /** 按执行顺序保留的近期批次，队尾是下一步规划需要的最新结果。 */
+
+    /**
+     * 按执行顺序保留的近期批次，队尾是下一步规划需要的最新结果。
+     */
     private final Deque<Batch> batches = new ArrayDeque<>();
-    /** 本轮各工具未被拒绝的回执数，裁剪历史批次时仍保留累计值。 */
+
+    /**
+     * 本轮各工具未被拒绝的回执数，裁剪历史批次时仍保留累计值。
+     */
     private final Map<String,Integer> completed = new LinkedHashMap<>();
-    /** 当前保留批次的估算 Token 数，只用于控制请求窗口大小。 */
+
+    /**
+     * 当前保留批次的估算 Token 数，只用于控制请求窗口大小。
+     */
     private int tokens;
 
     ToolContext(ContextBudgetManager budget) { this.budget = budget; }
 
-    /** 记录整批消息并按预算移除旧批次，至少保留最近一次调用及其回执。 */
+    /**
+     * 记录整批消息并按预算移除旧批次，至少保留最近一次调用及其回执。
+     */
     void record(AiMessage assistant, List<Outcome<?>> results) {
         List<ChatMessage> messages = collectMessages(assistant, results);
         int cost = budget.estimateTokenCountInMessages(messages);
@@ -48,7 +65,9 @@ final class ToolContext {
         while (tokens > budget.getTools() && batches.size() > 1) dropOldest();
     }
 
-    /** 按数量和 ID 核对回执顺序，并累计各工具完成次数。 */
+    /**
+     * 按数量和 ID 核对回执顺序，并累计各工具完成次数。
+     */
     private List<ChatMessage> collectMessages(AiMessage assistant, List<Outcome<?>> results) {
         if (assistant.toolExecutionRequests().size() != results.size()) throw new IllegalArgumentException("工具响应数量不匹配");
         List<ChatMessage> messages = new ArrayList<>();
@@ -72,7 +91,10 @@ final class ToolContext {
     void appendTo(List<ChatMessage> target) { batches.forEach(b -> b.appendTo(target)); }
     Map<String,Integer> completed() { return Collections.unmodifiableMap(completed); }
     Image getImage() { return new Image(List.copyOf(batches), new LinkedHashMap<>(completed)); }
-    /** 从检查点还原批次和累计次数，再根据仍保留的批次重算窗口占用。 */
+
+    /**
+     * 从检查点还原批次和累计次数，再根据仍保留的批次重算窗口占用。
+     */
     void restore(Image image) {
         batches.addAll(image.getBatches());
         completed.putAll(image.getCompleted());

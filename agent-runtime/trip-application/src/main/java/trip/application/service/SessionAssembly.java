@@ -20,9 +20,13 @@ import java.util.Collections;
 import java.util.Objects;
 import java.util.UUID;
 
-/** 应用层组合三个聚合的快照。事务只覆盖本地读写，不跨模型或供应商调用。 */
+/**
+ * 应用层组合三个聚合的快照。事务只覆盖本地读写，不跨模型或供应商调用。
+ */
 public abstract class SessionAssembly implements SessionGateway, AggregateUnitOfWork {
-    /** 在短事务内创建会话根，行程和预订等到产生业务内容后再写入。 */
+    /**
+     * 在短事务内创建会话根，行程和预订等到产生业务内容后再写入。
+     */
     @Override
     public ChatSession create() throws SQLException {
         return transactional((sessions, trips, bookings) -> {
@@ -43,7 +47,9 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
         return transactional((sessions, trips, bookings) -> load(id, sessions, trips, bookings));
     }
 
-    /** 按会话中的引用加载行程和预订。若已关联的记录找不到，立即中止以免残缺快照覆盖已有数据。 */
+    /**
+     * 按会话中的引用加载行程和预订。若已关联的记录找不到，立即中止以免残缺快照覆盖已有数据。
+     */
     private ChatSession load(String id, ChatSessionRepository sessions, TripRepository trips, BookingRepository bookings) {
         trip.domain.conversation.ChatSession root = sessions.find(id);
         if (root == null) throw new BizException(404, "对话不存在。");
@@ -54,7 +60,9 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
         return assemble(root, trip, booking);
     }
 
-    /** 将三个聚合组装为对话快照，另存各自的仓储版本供提交时比对。 */
+    /**
+     * 将三个聚合组装为对话快照，另存各自的仓储版本供提交时比对。
+     */
     private ChatSession assemble(trip.domain.conversation.ChatSession root, TripPlan plan, Booking booking) {
         BookingOrder order = booking == null ? null : booking.getOrder();
         AgentSnapshot.State state = snapshotState(root, plan, order);
@@ -78,7 +86,9 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
         });
     }
 
-    /** 在同一事务中写入并重新读取，确保返回的是实际保存后的版本。 */
+    /**
+     * 在同一事务中写入并重新读取，确保返回的是实际保存后的版本。
+     */
     @Override
     public ChatSession commit(ChatSession next) throws SQLException {
         return transactional((sessions, trips, bookings) -> {
@@ -87,7 +97,9 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
         });
     }
 
-    /** 未填写行程且没有推荐结果时，跳过空行程的持久化。 */
+    /**
+     * 未填写行程且没有推荐结果时，跳过空行程的持久化。
+     */
     private static TripPlan itinerary(ChatSession dto) {
         AgentSnapshot.State state = dto.getSnapshot().getState();
         Trip trip = state.getTrip();
@@ -97,7 +109,9 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
         return new TripPlan(trip, state.getPlan(), state.getTicket(), state.getRestaurants(), dto.getTripStorageVersion());
     }
 
-    /** 从待确认报价或订单还原预订聚合。两者都不存在时不创建预订。 */
+    /**
+     * 从待确认报价或订单还原预订聚合。两者都不存在时不创建预订。
+     */
     private static Booking reservation(ChatSession dto) {
         BookingQuote pending = dto.getSnapshot().getPending();
         BookingOrder order = dto.getSnapshot().getState().getOrder();
@@ -125,7 +139,9 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
         if (booking != null) saveBooking(dto, booking, prior.getQuoteId(), bookings);
     }
 
-    /** 同一行程按仓储版本做乐观锁检查，内容未变时跳过写入。 */
+    /**
+     * 同一行程按仓储版本做乐观锁检查，内容未变时跳过写入。
+     */
     private void saveTrip(ChatSession dto, TripPlan plan, String previousId, TripRepository trips) {
         String tripId = plan.getTrip().getTripId();
         boolean sameTrip = tripId.equals(previousId);
@@ -136,7 +152,9 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
             trips.save(dto.getId(), plan, sameTrip ? dto.getTripStorageVersion() : -1);
     }
 
-    /** 新报价独立插入，已有报价仅允许基于原版本保存对应的审批结果。 */
+    /**
+     * 新报价独立插入，已有报价仅允许基于原版本保存对应的审批结果。
+     */
     private void saveBooking(ChatSession dto, Booking booking, String previousId, BookingRepository bookings) {
         String quoteId = booking.getQuoteId();
         if (!quoteId.equals(previousId)) {

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import trip.application.agent.ModelGateway.Response;
-import trip.application.executor.ChatTurnHandler;
+import trip.application.executor.TripChatExecutor;
 import trip.application.model.ChatPayload;
 import trip.client.dto.AgentEvent;
 import trip.infrastructure.llm.ChatCompletions;
@@ -164,11 +164,11 @@ class ChatCompletionsTest {
     void failedModelStreamCannotCommitPartialReply(@TempDir Path directory) throws Exception {
         ChatCompletions model = model(200, "text/event-stream", chunk(obj("content", "半条消息"), null)
                 + chunk(obj(), "network_error") + "data: [DONE]\n\n");
-        ChatTurnHandler agent = (state, text, decision, emit) -> {
+        TripChatExecutor chatExecutor = (state, text, decision, emit) -> {
             model.complete(chat(), emit);
             return fail("异常响应不得提交");
         };
-        try (WebTestServer runtime = new WebTestServer(directory.resolve("trips.db"), agent)) {
+        try (WebTestServer runtime = new WebTestServer(directory.resolve("trips.db"), chatExecutor)) {
             runtime.start();
             String sessions = "http://127.0.0.1:" + runtime.port() + "/api/sessions";
             HttpClient client = HttpClient.newHttpClient();

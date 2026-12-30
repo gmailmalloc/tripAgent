@@ -12,17 +12,24 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- *  环境变量优先，密钥只用于模型网关的授权头。
- **/
+ * 环境变量优先，密钥只用于模型网关的授权头。
+ */
 @Value
 public class ModelConfig {
-    /** 由基础地址补全的对话请求地址，供模型网关直接发起 POST 请求。 */
+    /**
+     * 由基础地址补全的对话请求地址，供模型网关直接发起 POST 请求。
+     */
     private URI endpoint;
     private String model;
-    /** 只用于请求授权的服务端凭据，输出配置摘要时省略。 */
+
+    /**
+     * 只用于请求授权的服务端凭据，输出配置摘要时省略。
+     */
     private String key;
 
-    /** 直接加载配置时，先读取文件中的候选值，再用同名环境变量覆盖并校验。 */
+    /**
+     * 直接加载配置时，先读取文件中的候选值，再用同名环境变量覆盖并校验。
+     */
     public static ModelConfig load(Path envFile, Map<String,String> environment) throws IOException {
         Map<String,String> values = readSettings(envFile);
         applyEnvironment(values, environment);
@@ -59,7 +66,9 @@ public class ModelConfig {
         }
     }
 
-    /** 统一校验三项必需配置，去除首尾空白并生成最终请求地址。 */
+    /**
+     * 统一校验三项必需配置，去除首尾空白并生成最终请求地址。
+     */
     public static ModelConfig of(String baseUrl, String model, String apiKey) {
         validateRequired(baseUrl, model, apiKey);
         return new ModelConfig(completionEndpoint(baseUrl), model.trim(), apiKey.trim());
@@ -71,7 +80,9 @@ public class ModelConfig {
         if (apiKey == null || apiKey.isBlank()) throw new BizException("缺少配置 TRIP_API_KEY");
     }
 
-    /** 校验地址后追加对话接口路径。基础地址没有路径时自动补上版本前缀，已有路径按原值保留。 */
+    /**
+     * 校验地址后追加对话接口路径。基础地址没有路径时自动补上版本前缀，已有路径按原值保留。
+     */
     private static URI completionEndpoint(String baseUrl) {
         String base = baseUrl.trim().replaceAll("/+$", "");
         URI uri;
@@ -86,7 +97,9 @@ public class ModelConfig {
         return URI.create(base + (uri.getPath().isEmpty() ? "/v1" : "") + "/chat/completions");
     }
 
-    /** 远程端点要求 HTTPS，明文 HTTP 仅接受列出的本机地址。 */
+    /**
+     * 远程端点要求 HTTPS，明文 HTTP 仅接受列出的本机地址。
+     */
     private static boolean allowedTransport(URI uri) {
         return "https".equals(uri.getScheme()) || "http".equals(uri.getScheme())
                 && Set.of("127.0.0.1", "localhost", "[::1]").contains(uri.getHost());

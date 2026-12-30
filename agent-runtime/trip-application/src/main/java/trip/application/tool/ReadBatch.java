@@ -16,11 +16,15 @@ import java.util.concurrent.*;
  */
 @Component
 public class ReadBatch {
-    /** 只读工具专用线程池，模型调用占用其他线程。 */
+    /**
+     * 只读工具专用线程池，模型调用占用其他线程。
+     */
     @Resource(name = "agentToolExecutor")
     private ThreadPoolExecutor pool;
 
-    /** 先提交去重后的查询，再按同一截止时间收集结果。任一环节退出时取消尚未完成的任务。 */
+    /**
+     * 先提交去重后的查询，再按同一截止时间收集结果。任一环节退出时取消尚未完成的任务。
+     */
     <T> Map<Key,T> run(Map<Key,Callable<T>> tasks, long deadlineNanos) throws InterruptedException {
         Map<Key,Future<T>> pending = new LinkedHashMap<>();
         try {
@@ -39,7 +43,9 @@ public class ReadBatch {
         }
     }
 
-    /** 每次提交前检查中断和剩余时间，已经超时的批次不再追加任务。 */
+    /**
+     * 每次提交前检查中断和剩余时间，已经超时的批次不再追加任务。
+     */
     private <T> void submit(Map<Key,Callable<T>> tasks, Map<Key,Future<T>> pending, long deadlineNanos)
             throws InterruptedException, TimeoutException {
         for (Entry<Key,Callable<T>> entry : tasks.entrySet()) {
@@ -49,7 +55,9 @@ public class ReadBatch {
         }
     }
 
-    /** 每次等待只使用整批剩余时间，全部完成后再做最后一次时限检查。 */
+    /**
+     * 每次等待只使用整批剩余时间，全部完成后再做最后一次时限检查。
+     */
     private <T> Map<Key,T> collect(Map<Key,Future<T>> pending, long deadlineNanos)
             throws InterruptedException, ExecutionException, TimeoutException {
         Map<Key,T> values = new HashMap<>();
@@ -61,7 +69,9 @@ public class ReadBatch {
         return values;
     }
 
-    /** 请求中断未完成的任务，并清除线程池队列中已取消的任务。 */
+    /**
+     * 请求中断未完成的任务，并清除线程池队列中已取消的任务。
+     */
     private <T> void cancelPending(Map<Key,Future<T>> pending) {
         boolean cancelled = false;
         for (Future<T> task : pending.values()) cancelled |= task.cancel(true);

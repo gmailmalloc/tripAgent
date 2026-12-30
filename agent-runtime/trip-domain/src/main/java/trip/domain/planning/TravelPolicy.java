@@ -12,23 +12,44 @@ import trip.domain.trip.Trip;
 import java.beans.ConstructorProperties;
 import java.util.*;
 
-/** 同一份不可变计价依据供酒店、MCP、试算和确认使用。 */
+/**
+ * 同一份不可变计价依据供酒店、MCP、试算和确认使用。
+ */
 @Value
 public class TravelPolicy {
-    /** 住宿档次及全员每晚固定价格，首项作为默认档次。 */
+    /**
+     * 住宿档次及全员每晚固定价格，首项作为默认档次。
+     */
     private List<Rate> hotels;
-    /** 单人门票价格，查票回执、试算与报价复核使用同一单价。 */
+
+    /**
+     * 单人门票价格，查票回执、试算与报价复核使用同一单价。
+     */
     private int ticketUnitCny;
-    /** 模拟库存未配置指定产品或景点时采用的默认票数。 */
+
+    /**
+     * 模拟库存未配置指定产品或景点时采用的默认票数。
+     */
     private int capacity;
-    /** 模拟库存覆盖值，完整产品名称的优先级高于景点名称。 */
+
+    /**
+     * 模拟库存覆盖值，完整产品名称的优先级高于景点名称。
+     */
     private Map<String,Integer> stock;
-    /** 从生成报价开始计算的有效秒数。 */
+
+    /**
+     * 从生成报价开始计算的有效秒数。
+     */
     private int quoteSeconds;
-    /** 允许在推荐请求和用户偏好中匹配的口味选项。 */
+
+    /**
+     * 允许在推荐请求和用户偏好中匹配的口味选项。
+     */
     private List<String> diningOptions;
 
-    /** 一个住宿档次对应的套餐，每晚价格已覆盖全部出行人。 */
+    /**
+     * 一个住宿档次对应的套餐，每晚价格已覆盖全部出行人。
+     */
     @Value
     public static class Rate {
         private HotelTier tier;
@@ -58,7 +79,9 @@ public class TravelPolicy {
             throw new IllegalArgumentException("票价、库存或报价有效期无效");
     }
 
-    /** 校验各档次完整且唯一，并按最大天数和人数检查总额是否可能溢出。 */
+    /**
+     * 校验各档次完整且唯一，并按最大天数和人数检查总额是否可能溢出。
+     */
     private static void validateHotels(List<Rate> hotels, int ticketUnitCny) {
         Set<HotelTier> found = EnumSet.noneOf(HotelTier.class);
         for (Rate rate : hotels) {
@@ -82,14 +105,18 @@ public class TravelPolicy {
 
     public HotelTier defaultTier() { return hotels.get(0).tier; }
 
-    /** 按当前城市和档次生成套餐，全员住宿总额只需用每晚单价乘住宿晚数。 */
+    /**
+     * 按当前城市和档次生成套餐，全员住宿总额只需用每晚单价乘住宿晚数。
+     */
     public HotelOffer offer(Trip trip, HotelTier tier) {
         Rate rate = hotels.stream().filter(r -> r.tier == tier).findFirst().orElseThrow(IllegalArgumentException::new);
         return new HotelOffer(trip.getDestination() + Trip.PRODUCT_SEPARATOR + rate.name, tier,
                 rate.nightlyCny, Math.multiplyExact(trip.getNights(), rate.nightlyCny));
     }
 
-    /** 根据模拟库存判断是否能满足本次购票人数，返回查询结果，不扣减库存。 */
+    /**
+     * 根据模拟库存判断是否能满足本次购票人数，返回查询结果，不扣减库存。
+     */
     public TicketAvailability check(TicketQuery query) {
         String product = query.getProduct();
         int remaining = availableStock(product);
@@ -97,7 +124,9 @@ public class TravelPolicy {
                 remaining >= query.getQty(), ticketUnitCny, false);
     }
 
-    /** 依次按含城市的产品名、景点名、默认容量查找可售数量。 */
+    /**
+     * 依次按含城市的产品名、景点名、默认容量查找可售数量。
+     */
     private int availableStock(String product) {
         int start = product.lastIndexOf(Trip.PRODUCT_SEPARATOR);
         String item = start < 0 ? product : product.substring(start + Trip.PRODUCT_SEPARATOR.length());

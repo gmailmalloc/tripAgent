@@ -26,7 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class EntityEncapsulationTest {
     @Test
     void entitiesAndFrozenQuotesKeepStatePrivateAndExposeNoSetters() {
-        // 检查编译后的方法，覆盖 Lombok 自动生成的访问器。
+        /*
+         * 检查编译后的方法，覆盖 Lombok 自动生成的访问器。
+         */
         for (Class<?> model : Arrays.asList(ChatSession.class, MemoryFact.class, Trip.class, Booking.class,
                 BookingQuote.class)) {
             assertTrue(Modifier.isFinal(model.getModifiers()), model::getName);

@@ -11,11 +11,13 @@ import trip.client.json.WebJson;
 import java.io.IOException;
 
 /**
- *  保留原有本机与同源限制，错误响应同样禁止缓存。
- **/
+ * 保留原有本机与同源限制，错误响应同样禁止缓存。
+ */
 @Component
 public class LocalRequestFilter extends OncePerRequestFilter {
-    /** 先禁止缓存，再按 Host 和来源信息校验请求。只有通过检查的请求才进入控制器。 */
+    /**
+     * 先禁止缓存，再按 Host 和来源信息校验请求。只有通过检查的请求才进入控制器。
+     */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
@@ -32,12 +34,16 @@ public class LocalRequestFilter extends OncePerRequestFilter {
         }
     }
 
-    /** 只接受本机回环地址或 localhost，可携带端口。 */
+    /**
+     * 只接受本机回环地址或 localhost，可携带端口。
+     */
     private boolean localHost(String host) {
         return host != null && host.matches("(?i)(127\\.0\\.0\\.1|localhost)(:[0-9]{1,5})?");
     }
 
-    /** 请求携带来源头时校验其值，允许未发送这些头的本机客户端访问。 */
+    /**
+     * 请求携带来源头时校验其值，允许未发送这些头的本机客户端访问。
+     */
     private boolean sameOrigin(String host, String origin, String site) {
         return (origin == null || origin.equals("http://" + host))
                 && (site == null || site.equals("same-origin") || site.equals("none"));

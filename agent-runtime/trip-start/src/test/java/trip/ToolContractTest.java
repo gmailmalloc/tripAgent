@@ -19,7 +19,9 @@ class ToolContractTest {
         assertEquals(Set.of("check_tickets","search_attractions","search_hotels","find_restaurants","evaluate_itinerary"),
                 specs.stream().map(ToolSpecification::name).collect(Collectors.toSet()));
         for (ToolSpecification tool:specs) {
-            // 校验发给模型的完整协议，包含 client 对无参工具补齐的 properties 和 required。
+            /*
+             * 校验发给模型的完整协议，包含 client 对无参工具补齐的 properties 和 required。
+             */
             CompletionRequest.Tool spec = new CompletionRequest.Tool("function",tool.toJson());
             Map<String,Object> params=map(at(fields(spec),"/function/parameters"));
             assertEquals(false,params.get("additionalProperties"));

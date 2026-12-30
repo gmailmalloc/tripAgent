@@ -13,7 +13,9 @@ import java.util.Objects;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** 杭州教学脚本（离线模拟模型）。工具参数保留原文，回放时由实际工具校验。 */
+/**
+ * 杭州教学脚本（离线模拟模型）。工具参数保留原文，回放时由实际工具校验。
+ */
 final class HangzhouRecording {
     private HangzhouRecording() {}
 

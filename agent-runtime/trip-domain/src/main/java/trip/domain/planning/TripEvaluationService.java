@@ -5,7 +5,9 @@ import trip.domain.hotel.HotelOffer;
 import trip.domain.hotel.HotelTier;
 import trip.domain.trip.Trip;
 
-/** 只计算指定方案，超预算时由 Agent 在用户授权内决定下一步。 */
+/**
+ * 只计算指定方案，超预算时由 Agent 在用户授权内决定下一步。
+ */
 public final class TripEvaluationService {
     private TripEvaluationService() {}
 
@@ -24,14 +26,18 @@ public final class TripEvaluationService {
                 stay == null ? null : tier, hotel, tickets, total, excess, excess == 0);
     }
 
-    /** 需有目的地、人数和日程才能试算。当天往返时无需住宿档次。 */
+    /**
+     * 需有目的地、人数和日程才能试算。当天往返时无需住宿档次。
+     */
     private static void validateInputs(Trip trip, HotelTier tier) {
         if (trip.getQty() == null || trip.getSchedule().isEmpty() || trip.getDestination() == null)
             throw new BizException("试算需要目的地、人数和每天的景点。");
         if (trip.getNights() > 0 && tier == null) throw new BizException("请选择酒店档次。");
     }
 
-    /** 无门票项目时费用为零，否则按每人一张票计算。 */
+    /**
+     * 无门票项目时费用为零，否则按每人一张票计算。
+     */
     private static int ticketCost(TravelPolicy policy, Trip trip) {
         return trip.getTicketName() == null ? 0 : Math.multiplyExact(policy.getTicketUnitCny(), trip.getQty());
     }

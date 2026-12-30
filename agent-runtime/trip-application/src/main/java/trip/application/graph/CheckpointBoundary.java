@@ -12,16 +12,23 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
- *  流事件可能晚于下一节点启动。持久化成功后同步通知，确保审计或故障测试锁定真正的写入边界。
- **/
+ * 流事件可能晚于下一节点启动。持久化成功后同步通知，确保审计或故障测试锁定真正的写入边界。
+ */
 @Value
 class CheckpointBoundary implements BaseCheckpointSaver {
-    /** 绑定当前运行记录，所有节点写入都检查同一个取消标志。 */
+    /**
+     * 绑定当前运行记录，所有节点写入都检查同一个取消标志。
+     */
     private GraphRun run;
-    /** 启动本轮执行的线程。即使框架在其他线程保存节点，也要感知调用方中断。 */
+
+    /**
+     * 启动本轮执行的线程。即使框架在其他线程保存节点，也要感知调用方中断。
+     */
     private Thread owner;
 
-    /** 检查取消状态、写入节点和通知观察者共用同一临界区，防止取消后又写回旧草稿。 */
+    /**
+     * 检查取消状态、写入节点和通知观察者共用同一临界区，防止取消后又写回旧草稿。
+     */
     public RunnableConfig put(RunnableConfig config, Checkpoint checkpoint) throws Exception {
         synchronized (run.getStopped()) {
             if (run.getStopped().get() || owner.isInterrupted() || Thread.currentThread().isInterrupted())

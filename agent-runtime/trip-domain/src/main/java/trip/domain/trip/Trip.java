@@ -13,7 +13,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-/** 行程聚合根。日期按天，房票按全员总额计价。 */
+/**
+ * 行程聚合根。日期按天，房票按全员总额计价。
+ */
 @Value
 public class Trip {
     public static final String PRODUCT_SEPARATOR = " · ";
@@ -21,24 +23,43 @@ public class Trip {
     public static final int MAX_DAYS = 31;
     public static final int MAX_TRAVELERS = 1000;
 
-    /** 首次实际修改时分配的行程标识，后续多轮调整沿用同一标识。 */
+    /**
+     * 首次实际修改时分配的行程标识，后续多轮调整沿用同一标识。
+     */
     private String tripId;
-    /** 旅行条件或日程发生变化时递增。试算与报价用它判断是否仍适用于当前行程。 */
+
+    /**
+     * 旅行条件或日程发生变化时递增。试算与报价用它判断是否仍适用于当前行程。
+     */
     private int version;
     private String destination;
-    /** 行程首日的日期，结合游览日序号推算实际查票日期。 */
+
+    /**
+     * 行程首日的日期，结合游览日序号推算实际查票日期。
+     */
     private LocalDate startDate;
     private Integer days;
     private Integer qty;
-    /** 全员整段行程的房票预算，单位为元。未提供时不做超支判断。 */
+
+    /**
+     * 全员整段行程的房票预算，单位为元。未提供时不做超支判断。
+     */
     private Integer budget;
     private String ticketName;
-    /** 从第 1 天开始计数的游览日，不能超过行程天数。 */
+
+    /**
+     * 从第 1 天开始计数的游览日，不能超过行程天数。
+     */
     private Integer ticketDay;
-    /** 按天连续排列的景点安排。收集条件期间允许为空，提交日程时要求覆盖全部天数。 */
+
+    /**
+     * 按天连续排列的景点安排。收集条件期间允许为空，提交日程时要求覆盖全部天数。
+     */
     private List<DayPlan> schedule;
 
-    /** 新建和修改均经过同一组条件校验，已编排的日程还要与天数和门票日期一致。 */
+    /**
+     * 新建和修改均经过同一组条件校验，已编排的日程还要与天数和门票日期一致。
+     */
     @ConstructorProperties({"tripId","version","destination","startDate","days","qty","budget","ticketName","ticketDay","schedule"})
     private Trip(String tripId, int version, String destination, LocalDate startDate, Integer days,
                  Integer qty, Integer budget, String ticketName, Integer ticketDay, List<DayPlan> schedule) {
@@ -83,7 +104,9 @@ public class Trip {
             throw new BizException("日期超出范围。");
     }
 
-    /** 新会话从无标识、版本为零的空行程开始，允许逐轮补齐条件。 */
+    /**
+     * 新会话从无标识、版本为零的空行程开始，允许逐轮补齐条件。
+     */
     public static Trip empty() {
         return new Trip(null, 0, null, null, null, null, null, null, null, null);
     }
@@ -111,20 +134,26 @@ public class Trip {
         return equals(next) ? this : next.revised(next.schedule);
     }
 
-    /** 优先采用本次指定的游览日序号。同城时可沿用原序号，有门票但未指定游览日时默认第 1 天。 */
+    /**
+     * 优先采用本次指定的游览日序号。同城时可沿用原序号，有门票但未指定游览日时默认第 1 天。
+     */
     private Integer resolveTicketDay(TripChanges edit, boolean moved, String entry) {
         Integer visit = choose(edit.getTicketDay(), moved ? null : ticketDay);
         if (entry != null && visit == null) return 1;
         return visit;
     }
 
-    /** 换城市、改变天数或游览日、首次加入门票时清空旧日程，等待重新编排。 */
+    /**
+     * 换城市、改变天数或游览日、首次加入门票时清空旧日程，等待重新编排。
+     */
     private boolean mustReplan(boolean moved, Integer length, String entry, Integer visit) {
         return moved || !Objects.equals(length, days) || !Objects.equals(visit, ticketDay)
                 || ticketName == null && entry != null;
     }
 
-    /** 同日换票保留其他景点和顺序，避免一次换票隐式清空日程及已有住宿选择。 */
+    /**
+     * 同日换票保留其他景点和顺序，避免一次换票隐式清空日程及已有住宿选择。
+     */
     private List<DayPlan> replaceTicket(String next) {
         if (schedule.isEmpty() || Objects.equals(ticketName, next)) return schedule;
         List<DayPlan> updated = new ArrayList<>(schedule);
@@ -135,27 +164,35 @@ public class Trip {
         return updated;
     }
 
-    /** 生成下一版行程，保持已有标识并推进业务版本，让基于旧条件的试算可以被识别。 */
+    /**
+     * 生成下一版行程，保持已有标识并推进业务版本，让基于旧条件的试算可以被识别。
+     */
     private Trip revised(List<DayPlan> daysPlan) {
         String id = tripId == null ? UUID.randomUUID().toString().replace("-", "") : tripId;
         return new Trip(id, Math.incrementExact(version), destination, startDate, days, qty, budget,
                 ticketName, ticketDay, daysPlan);
     }
 
-    /** 校验整份候选日程，只有安排发生变化时才生成新版本。 */
+    /**
+     * 校验整份候选日程，只有安排发生变化时才生成新版本。
+     */
     public Trip withSchedule(List<DayPlan> candidate) {
         validateSchedule(candidate);
         return schedule.equals(candidate) ? this : revised(candidate);
     }
 
-    /** 核对提交天数，再逐日检查日期顺序和门票项目的位置。 */
+    /**
+     * 核对提交天数，再逐日检查日期顺序和门票项目的位置。
+     */
     private void validateSchedule(List<DayPlan> candidate) {
         if (days == null || candidate == null || candidate.size() != days)
             throw new BizException("请一次提交完整的每日景点。");
         for (int i = 0; i < days; i++) validateDay(candidate.get(i), i + 1);
     }
 
-    /** 要求日序号从 1 开始连续递增，指定的门票项目只能出现在约定的那一天。 */
+    /**
+     * 要求日序号从 1 开始连续递增，指定的门票项目只能出现在约定的那一天。
+     */
     private void validateDay(DayPlan day, int expectedDay) {
         if (day == null || day.getDay() != expectedDay) throw new BizException("行程必须从第 1 天连续排列。");
         if (ticketName != null && day.getAttractions().contains(ticketName) != ticketDay.equals(expectedDay))
@@ -163,7 +200,10 @@ public class Trip {
     }
 
     public String getProduct() { return ticketName == null ? null : destination + PRODUCT_SEPARATOR + ticketName; }
-    /** 将用户指定的第几天换算为实际游览日期，缺少任一日期条件时暂不查票。 */
+
+    /**
+     * 将用户指定的第几天换算为实际游览日期，缺少任一日期条件时暂不查票。
+     */
     public LocalDate getDate() { return ticketDay == null || startDate == null ? null : startDate.plusDays(ticketDay - 1); }
     public String getSession() { return ALL_DAY; }
     public int getNights() { return days == null ? 0 : days - 1; }

@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import trip.application.executor.ChatCmdExe;
-import trip.application.executor.ChatTurnHandler;
+import trip.application.executor.TripChatExecutor;
 import trip.client.dto.AgentEvent;
 import trip.client.dto.AgentResult;
 import trip.client.dto.AgentSnapshot.State;
@@ -53,9 +53,9 @@ class RuntimeServerTest {
         return directory.resolve("history/trips.db");
     }
 
-    private void start(ChatTurnHandler handler) throws Exception {
+    private void start(TripChatExecutor chatExecutor) throws Exception {
         stop();
-        server = new WebTestServer(database(), handler);
+        server = new WebTestServer(database(), chatExecutor);
         server.start();
     }
 
@@ -304,11 +304,11 @@ class RuntimeServerTest {
 
     @Test void recoverOnlyMatchingRequestOrDiscardWithoutChangingSession() throws Exception {
         AtomicInteger modelCalls = new java.util.concurrent.atomic.AtomicInteger();
-        ChatCmdExe handler = OfflineBeans.chat((request, emit) -> {
+        ChatCmdExe chatExecutor = OfflineBeans.chat((request, emit) -> {
             if (modelCalls.incrementAndGet()==1) throw new BizException(502, "测试模型暂不可用");
             return dev.langchain4j.data.message.AiMessage.from("{\"type\":\"QUERY\",\"queries\":[\"TOTAL\"]}");
         }, OfflineBeans.travel(OfflineBeans.policy()::check), trip.application.agent.ContextBudgetManager.defaults());
-        start(handler);
+        start(chatExecutor);
         String path = create();
         Map<String, Object> original = get(path);
         List<Map<String, Object>> events = messages(path,"预算多少？",0);
@@ -322,7 +322,7 @@ class RuntimeServerTest {
         assertFalse(id.isBlank());
         send("DELETE",path+"/run",obj("version",0,"run_id","wrong"),409);
         send("POST",path+"/messages",obj("version",0,"run_id",id,"text","其他内容"),409);
-        start(handler);
+        start(chatExecutor);
         assertEquals(id,get(path+"/run").get("run_id"));
         Map<String, Object> request=obj("version",0,"run_id",id,"text","预算多少？");
         String reply=send("POST",path+"/messages",request,200);

@@ -13,7 +13,7 @@ import trip.application.agent.AgentContext;
 import trip.application.agent.ContextBudgetManager;
 import trip.application.agent.ModelGateway;
 import trip.application.agent.RunLimits;
-import trip.application.executor.ChatTurnHandler;
+import trip.application.executor.TripChatExecutor;
 import trip.application.memory.MemoryModelGateway;
 import trip.application.port.IntentModelGateway;
 import trip.application.port.RunRegistry;
@@ -157,7 +157,7 @@ class SpringProfilesTest {
             TripChatService externalChat = ctx.getBean(TripChatService.class);
             SessionService externalSessions = ctx.getBean(SessionService.class);
             TripSessionService application = ctx.getBean(TripSessionService.class);
-            assertSame(ctx.getBean(ChatTurnHandler.class), externalChat);
+            assertSame(ctx.getBean(TripChatExecutor.class), externalChat);
             assertSame(application, externalSessions);
 
             ChatSession session = externalSessions.create();
@@ -226,7 +226,7 @@ class SpringProfilesTest {
             assertSame(limits, ctx.getBean(RunLimits.class));
             assertEquals(1, ctx.getBeansOfType(trip.application.agent.AgentLoop.class).size());
             assertEquals(1, ctx.getBeansOfType(TripChatService.class).size());
-            assertSame(ctx.getBean(ChatTurnHandler.class),ctx.getBean(TripChatService.class));
+            assertSame(ctx.getBean(TripChatExecutor.class),ctx.getBean(TripChatService.class));
             assertEquals(45000, limits.getTokens());
             assertEquals(3, limits.getToolLimits().get("check_tickets"));
             assertEquals(8, limits.getToolLimits().get("evaluate_itinerary"));

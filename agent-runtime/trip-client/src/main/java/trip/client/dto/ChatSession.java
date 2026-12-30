@@ -14,20 +14,38 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-/** 客户端组合视图。会话根只保存跨域引用，快照在本次请求中装配。 */
+/**
+ * 客户端组合视图。会话根只保存跨域引用，快照在本次请求中装配。
+ */
 public final class ChatSession {
-    /** 负责追加问答和推进会话版本的领域聚合根，组合视图对外按原有字段展开。 */
+    /**
+     * 负责追加问答和推进会话版本的领域聚合根，组合视图对外按原有字段展开。
+     */
     @JsonIgnore private final trip.domain.conversation.ChatSession conversation;
-    /** 加载行程时读到的仓储版本，提交时用于乐观锁检查。 */
+
+    /**
+     * 加载行程时读到的仓储版本，提交时用于乐观锁检查。
+     */
     @JsonIgnore private final long tripStorageVersion;
-    /** 加载预订时读到的版本，用于区分新建报价和处理已有报价。 */
+
+    /**
+     * 加载预订时读到的版本，用于区分新建报价和处理已有报价。
+     */
     @JsonIgnore private final long bookingStorageVersion;
-    /** 由会话、行程和预订共同组装的本轮起始状态或待提交结果。 */
+
+    /**
+     * 由会话、行程和预订共同组装的本轮起始状态或待提交结果。
+     */
     private final AgentSnapshot snapshot;
-    /** 最近关联的报价。审批后即使已无待确认报价，仍可据此还原订单所用的价格。 */
+
+    /**
+     * 最近关联的报价。审批后即使已无待确认报价，仍可据此还原订单所用的价格。
+     */
     private final BookingQuote quote;
 
-    /** 从原有组合视图还原会话引用。输入没有独立的仓储版本时，将两个版本初始化为未保存状态。 */
+    /**
+     * 从原有组合视图还原会话引用。输入没有独立的仓储版本时，将两个版本初始化为未保存状态。
+     */
     @ConstructorProperties({"id", "title", "updatedAt", "version", "messages", "snapshot", "quote"})
     public ChatSession(String id, String title, double updatedAt, long version,
                        List<Message> messages, AgentSnapshot snapshot, BookingQuote quote) {
@@ -51,7 +69,9 @@ public final class ChatSession {
         this.bookingStorageVersion = bookingStorageVersion;
     }
 
-    /** 从仓储读取后将会话根、业务快照、报价及两个仓储版本组合成请求视图。 */
+    /**
+     * 从仓储读取后将会话根、业务快照、报价及两个仓储版本组合成请求视图。
+     */
     public static ChatSession from(trip.domain.conversation.ChatSession root, AgentSnapshot snapshot,
                                    BookingQuote quote, long tripStorageVersion, long bookingStorageVersion) {
         return new ChatSession(root, snapshot, quote, tripStorageVersion, bookingStorageVersion);
@@ -59,7 +79,9 @@ public final class ChatSession {
 
     public trip.domain.conversation.ChatSession getConversation() { return conversation; }
 
-    /** 按本次实际要保存的行程和报价标识更新会话引用。 */
+    /**
+     * 按本次实际要保存的行程和报价标识更新会话引用。
+     */
     public trip.domain.conversation.ChatSession conversation(String tripId, String quoteId) {
         return conversation.withReferences(tripId, quoteId);
     }
@@ -77,7 +99,9 @@ public final class ChatSession {
         return Collections.unmodifiableList(conversation.getMessages().stream().map(Message::from).collect(Collectors.toList()));
     }
 
-    /** 按原顺序转换领域历史，保留每条消息的偏好提取标记。 */
+    /**
+     * 按原顺序转换领域历史，保留每条消息的偏好提取标记。
+     */
     public static List<AgentSnapshot.HistoryMessage> history(trip.domain.conversation.ChatSession root) {
         return root.getHistory().stream().map(h -> new AgentSnapshot.HistoryMessage(h.getRole(), h.getContent(), h.isSkipMemory()))
                 .collect(Collectors.toList());
@@ -112,13 +136,17 @@ public final class ChatSession {
         return from(updated, next, latest, tripStorageVersion, bookingStorageVersion);
     }
 
-    /** 待确认时采用新报价，已产生订单时保留原报价，未关联预订时返回空值。 */
+    /**
+     * 待确认时采用新报价，已产生订单时保留原报价，未关联预订时返回空值。
+     */
     private BookingQuote quoteAfter(AgentSnapshot next) {
         BookingQuote pending = next.getPending();
         return pending == null && next.getState().getOrder() != null ? quote : pending;
     }
 
-    /** 按已知条件生成行程标题。还没有目的地时交由会话根决定默认标题。 */
+    /**
+     * 按已知条件生成行程标题。还没有目的地时交由会话根决定默认标题。
+     */
     private static String titleFor(Trip trip) {
         if (trip.getDestination() == null || trip.getDestination().isEmpty()) return null;
         String label = trip.getDestination();
@@ -128,7 +156,9 @@ public final class ChatSession {
         return label;
     }
 
-    /** 供页面查看的历史消息，包含发送时间和用户可见的执行步骤。 */
+    /**
+     * 供页面查看的历史消息，包含发送时间和用户可见的执行步骤。
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static final class Message {
         private final String role;

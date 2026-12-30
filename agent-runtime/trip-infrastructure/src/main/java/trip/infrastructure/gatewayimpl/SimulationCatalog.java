@@ -9,24 +9,39 @@ import trip.domain.trip.Attraction;
 
 import java.util.*;
 
-/** 运行时加载的模拟供给目录，为查询工具提供可核对的业务候选和计价规则。 */
+/**
+ * 运行时加载的模拟供给目录，为查询工具提供可核对的业务候选和计价规则。
+ */
 @Value
 public class SimulationCatalog {
-    /** 与试算、查票和确认流程共享的价格及库存规则。 */
+    /**
+     * 与试算、查票和确认流程共享的价格及库存规则。
+     */
     private TravelPolicy policy;
-    /** 附加到各城市景点列表中的公共收费项目。 */
+
+    /**
+     * 附加到各城市景点列表中的公共收费项目。
+     */
     private List<Attraction> ticketed;
     private List<City> cities;
-    /** 未配置城市、景点或餐厅时使用的默认候选。 */
+
+    /**
+     * 未配置城市、景点或餐厅时使用的默认候选。
+     */
     private City fallback;
 
-    /** 一座城市可匹配多个名称，并可配置按口味区分的饭店列表。 */
+    /**
+     * 一座城市可匹配多个名称，并可配置按口味区分的饭店列表。
+     */
     @Value
     public static class City {
         private List<String> aliases;
         private List<Attraction> attractions;
         private List<Restaurant> restaurants;
-        /** 按已登记口味索引的推荐结果，优先于城市通用饭店列表。 */
+
+        /**
+         * 按已登记口味索引的推荐结果，优先于城市通用饭店列表。
+         */
         private Map<String,List<Restaurant>> preferences;
     }
 
@@ -34,7 +49,9 @@ public class SimulationCatalog {
         return parse(RuntimeFiles.read("catalog.json"));
     }
 
-    /** 加载规则后检查默认候选、城市别名和口味配置，在提供工具查询前发现不一致。 */
+    /**
+     * 加载规则后检查默认候选、城市别名和口味配置，在提供工具查询前发现不一致。
+     */
     public static SimulationCatalog parse(String raw) {
         SimulationCatalog data = Json.read(raw, SimulationCatalog.class);
         data.validateDefaults();
@@ -50,7 +67,9 @@ public class SimulationCatalog {
         validateOptions(fallback);
     }
 
-    /** 校验各城市登记的口味和别名，确保一个名称只会匹配一座城市。 */
+    /**
+     * 校验各城市登记的口味和别名，确保一个名称只会匹配一座城市。
+     */
     private void validateCities() {
         Set<String> names = new HashSet<>();
         for (City city : cities) {
@@ -71,7 +90,9 @@ public class SimulationCatalog {
         return cities.stream().filter(c -> c.aliases.contains(city)).findFirst().orElse(fallback);
     }
 
-    /** 按城市选择景点，填充名称中的城市占位符，再合并公共收费项目。 */
+    /**
+     * 按城市选择景点，填充名称中的城市占位符，再合并公共收费项目。
+     */
     List<Attraction> attractions(String name) {
         List<Attraction> items = find(name).attractions;
         List<Attraction> result = new ArrayList<>();
@@ -81,14 +102,18 @@ public class SimulationCatalog {
         return List.copyOf(result);
     }
 
-    /** 先按口味和城市选取饭店，再以实际目的地替换名称中的占位符。 */
+    /**
+     * 先按口味和城市选取饭店，再以实际目的地替换名称中的占位符。
+     */
     List<Restaurant> restaurants(String name, String preference) {
         List<Restaurant> chosen = selectRestaurants(find(name), preference);
         return chosen.stream().map(r -> new Restaurant(r.getName().replace("{city}", name),
                 r.getSpecialty(), r.getFlavor())).toList();
     }
 
-    /** 指定口味时依次查城市和默认口味推荐。两者都未命中时使用城市或默认通用列表。 */
+    /**
+     * 指定口味时依次查城市和默认口味推荐。两者都未命中时使用城市或默认通用列表。
+     */
     private List<Restaurant> selectRestaurants(City city, String preference) {
         if (preference != null) {
             List<Restaurant> chosen = city.preferences == null ? null : city.preferences.get(preference);

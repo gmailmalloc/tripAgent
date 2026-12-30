@@ -3,7 +3,7 @@ package trip.application.service;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import trip.BizException;
-import trip.application.executor.ChatTurnHandler;
+import trip.application.executor.TripChatExecutor;
 import trip.application.graph.GraphRun;
 import trip.application.port.RunRegistry.Recovery;
 import trip.application.port.RunRegistry;
@@ -20,19 +20,25 @@ import java.util.List;
 import java.util.function.BiConsumer;
 
 /**
- *  不跨模型调用持有数据库事务。保存完整回合时由网关按原会话版本做乐观并发检查。
- **/
+ * 不跨模型调用持有数据库事务。保存完整回合时由网关按原会话版本做乐观并发检查。
+ */
 @Service("sessions")
 public class TripSessionService implements SessionService {
-    /** 保存已经提交的会话、行程和预订，供下一条消息读取。 */
+    /**
+     * 保存已经提交的会话、行程和预订，供下一条消息读取。
+     */
     @Resource
     private SessionGateway store;
 
-    /** 负责计算本轮结果，计算期间不持有会话写事务。 */
+    /**
+     * 负责计算本轮结果，计算期间不持有会话写事务。
+     */
     @Resource
-    private ChatTurnHandler handler;
+    private TripChatExecutor chatExecutor;
 
-    /** 跟踪运行状态和恢复点，区分执行中、等待提交和执行失败。 */
+    /**
+     * 跟踪运行状态和恢复点，区分执行中、等待提交和执行失败。
+     */
     @Resource
     private RunRegistry runs;
 
@@ -42,14 +48,18 @@ public class TripSessionService implements SessionService {
 
     public SessionView session(String id) throws SQLException { return SessionView.of(get(id)); }
 
-    /** 仅向客户端返回当前会话版本可继续或放弃的非运行中任务。 */
+    /**
+     * 仅向客户端返回当前会话版本可继续或放弃的非运行中任务。
+     */
     public RunRegistry.Recovery recovery(String id) throws SQLException {
         ChatSession session=get(id);
         Recovery recovery=runs.find(id,session.getVersion());
         return recovery!=null && !"RUNNING".equals(recovery.getStatus()) ? recovery : null;
     }
 
-    /** 核对会话版本和任务编号，避免旧页面误删后来创建的任务。 */
+    /**
+     * 核对会话版本和任务编号，避免旧页面误删后来创建的任务。
+     */
     public void discard(String id,long version,String runId) throws SQLException {
         current(id,version);
         Recovery pending=runs.find(id,version);
@@ -78,7 +88,7 @@ public class TripSessionService implements SessionService {
 
         String text = approved ? "确认" : "取消";
         BookingDecision decision = new BookingDecision(pending.getQuoteId(), approved);
-        AgentResult result = handler.handle(snapshot, text, decision, event -> {});
+        AgentResult result = chatExecutor.handle(snapshot, text, decision, event -> {});
         return SessionView.of(save(session, text, started, result));
     }
 
@@ -89,8 +99,8 @@ public class TripSessionService implements SessionService {
     }
 
     /**
-     *  先校验会话，失败时 HTTP 入口仍能返回相应状态码，尚未开始推送事件。
-     **/
+     * 先校验会话，失败时 HTTP 入口仍能返回相应状态码，尚未开始推送事件。
+     */
     public MessageTurn prepareMessage(String id, long version, String input) throws SQLException {
         return prepareMessage(id,version,input,null);
     }
@@ -108,17 +118,24 @@ public class TripSessionService implements SessionService {
     }
 
     /**
-     *  单条消息的工作副本。工作线程只负责计算，调用方确认连接有效后再提交。
-     **/
+     * 单条消息的工作副本。工作线程只负责计算，调用方确认连接有效后再提交。
+     */
     public final class MessageTurn {
-        /** 本轮开始时读到的会话快照，提交前还要核对它的版本。 */
+        /**
+         * 本轮开始时读到的会话快照，提交前还要核对它的版本。
+         */
         private final ChatSession session;
         private final String text;
         private final double started = now();
 
-        /** 绑定本条输入和会话版本，恢复时沿用原运行编号。 */
+        /**
+         * 绑定本条输入和会话版本，恢复时沿用原运行编号。
+         */
         private final GraphRun run;
-        /** 由断连处理线程设置，计算线程在执行前后都检查此标志。 */
+
+        /**
+         * 由断连处理线程设置，计算线程在执行前后都检查此标志。
+         */
         private volatile boolean cancelled;
 
         private MessageTurn(ChatSession session, String text, GraphRun run) {
@@ -135,7 +152,7 @@ public class TripSessionService implements SessionService {
             try {
                 current(session.getId(), session.getVersion());
                 checkCancellation();
-                AgentResult result = handler.handleRun(run, session.getSnapshot(), text,
+                AgentResult result = chatExecutor.handleRun(run, session.getSnapshot(), text,
                         event -> emit.accept(event.getType().getCode(), event.getText()));
                 checkCancellation();
                 runs.mark(run, "READY");
@@ -156,7 +173,9 @@ public class TripSessionService implements SessionService {
             if (cancelled) throw new InterruptedException();
         }
 
-        /** 参数、配置和协议等错误无法靠原样续跑解决。可恢复的失败保留检查点。 */
+        /**
+         * 参数、配置和协议等错误无法靠原样续跑解决。可恢复的失败保留检查点。
+         */
         private boolean shouldDiscard(Exception failure) {
             if (!(failure instanceof BizException)) return false;
             BizException error = (BizException) failure;
@@ -165,7 +184,9 @@ public class TripSessionService implements SessionService {
                     || error.getKind() == BizException.Kind.OUTPUT_LIMIT;
         }
 
-        /** 与取消操作互斥。成功写入会话后清理运行记录，版本冲突时撤销失效任务。 */
+        /**
+         * 与取消操作互斥。成功写入会话后清理运行记录，版本冲突时撤销失效任务。
+         */
         private synchronized SessionView commit(AgentResult result) throws SQLException {
             requireReadyToCommit();
             try {
@@ -178,7 +199,9 @@ public class TripSessionService implements SessionService {
             }
         }
 
-        /** 只有会话版本未变化、运行编号相同且状态为 READY 的任务才能提交。 */
+        /**
+         * 只有会话版本未变化、运行编号相同且状态为 READY 的任务才能提交。
+         */
         private void requireReadyToCommit() throws SQLException {
             if (cancelled) throw new BizException(409, "任务已取消。");
             if (get(session.getId()).getVersion() != session.getVersion()) {
@@ -190,7 +213,9 @@ public class TripSessionService implements SessionService {
                 throw new BizException(409, "任务已失效。");
         }
 
-        /** 先阻止继续写入检查点，再清理运行记录，避免迟到的节点重新保存草稿。 */
+        /**
+         * 先阻止继续写入检查点，再清理运行记录，避免迟到的节点重新保存草稿。
+         */
         public synchronized void cancel() {
             cancelled=true;
             run.stop();
@@ -198,7 +223,9 @@ public class TripSessionService implements SessionService {
         }
     }
 
-    /** HTTP 线程在发送完前面的流式事件后调用，由此完成会话写入并取得最终视图。 */
+    /**
+     * HTTP 线程在发送完前面的流式事件后调用，由此完成会话写入并取得最终视图。
+     */
     @FunctionalInterface
     public interface PendingCommit {
         SessionView commit() throws SQLException;
@@ -209,7 +236,9 @@ public class TripSessionService implements SessionService {
     @Override public ChatSession get(String id) throws SQLException { return store.get(id); }
     @Override public void delete(String id, long version) throws SQLException { store.delete(id,version); runs.remove(id); }
 
-    /** 将本轮输入和答复成对追加，交给会话仓储做乐观版本检查和联合提交。 */
+    /**
+     * 将本轮输入和答复成对追加，交给会话仓储做乐观版本检查和联合提交。
+     */
     @Override public ChatSession save(ChatSession session, String input, double started, AgentResult result)
             throws SQLException {
         ChatSession updated = session.next(input, started, now(), result);

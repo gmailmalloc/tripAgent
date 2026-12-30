@@ -8,11 +8,15 @@ import trip.domain.memory.MemorySnapshot;
 import java.util.*;
 import java.util.function.ToIntFunction;
 
-/** 保留可更新的事实编号和版本，不向模型发送已撤回的记忆。 */
+/**
+ * 保留可更新的事实编号和版本，不向模型发送已撤回的记忆。
+ */
 public final class MemoryContextProjector {
     private MemoryContextProjector() {}
 
-    /** 发给模型的精简偏好，保留事实编号和版本，便于后续修改或撤回。 */
+    /**
+     * 发给模型的精简偏好，保留事实编号和版本，便于后续修改或撤回。
+     */
     @Value
     public static class View {
         private String id;
@@ -22,7 +26,9 @@ public final class MemoryContextProjector {
         private String value;
     }
 
-    /** 从最新的有效事实开始逐条估算，放不下整条时跳过，继续尝试后面更短的事实。 */
+    /**
+     * 从最新的有效事实开始逐条估算，放不下整条时跳过，继续尝试后面更短的事实。
+     */
     public static List<View> project(MemorySnapshot memory, int limit, ToIntFunction<String> tokens) {
         List<View> result = new ArrayList<>();
         int remaining = limit;

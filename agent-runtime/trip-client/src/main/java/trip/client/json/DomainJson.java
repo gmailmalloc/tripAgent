@@ -13,11 +13,15 @@ import trip.domain.trip.Trip;
 import trip.domain.trip.DayPlan;
 import trip.client.api.ToolContract;
 
-/** 只处理协议和 JavaBean 的差异。Trip 的派生属性不进入存储。 */
+/**
+ * 只处理协议和 JavaBean 的差异。Trip 的派生属性不进入存储。
+ */
 final class DomainJson {
     private DomainJson() {}
 
-    /** 集中注册领域模型的协议映射，让日程、报价审批、票务与会话类保持独立于序列化框架。 */
+    /**
+     * 集中注册领域模型的协议映射，让日程、报价审批、票务与会话类保持独立于序列化框架。
+     */
     static SimpleModule module() {
         SimpleModule module = new SimpleModule("domain");
         module.setMixInAnnotation(DayPlan.class, ToolContract.Day.class);
@@ -29,16 +33,22 @@ final class DomainJson {
         return module;
     }
 
-    /** 住宿档次对外使用业务定义的小写名称。 */
+    /**
+     * 住宿档次对外使用业务定义的小写名称。
+     */
     private interface Tier { @JsonValue String getValue(); }
 
-    /** 审批必须提供报价编号和明确的布尔决定，避免将缺失或空值解释为用户取消。 */
+    /**
+     * 审批必须提供报价编号和明确的布尔决定，避免将缺失或空值解释为用户取消。
+     */
     private interface Decision {
         @JsonProperty(required = true) String getQuoteId();
         @JsonProperty(required = true) @JsonSetter(nulls = Nulls.FAIL) boolean isApproved();
     }
 
-    /** 按实际票务字段保存回执，忽略派生查询对象，并要求显式提供可售状态、单价与预订标记。 */
+    /**
+     * 按实际票务字段保存回执，忽略派生查询对象，并要求显式提供可售状态、单价与预订标记。
+     */
     @JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY, getterVisibility = JsonAutoDetect.Visibility.NONE)
     private abstract static class Ticket {
         @JsonProperty(required = true) @JsonSetter(nulls = Nulls.FAIL) private boolean available;

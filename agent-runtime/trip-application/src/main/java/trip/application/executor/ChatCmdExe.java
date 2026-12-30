@@ -7,7 +7,6 @@ import trip.application.agent.AgentContext;
 import trip.application.agent.ExecutionBudgetFactory;
 import trip.application.graph.GraphRun;
 import trip.application.graph.TravelGraphRunner;
-import trip.client.api.TripChatService;
 import trip.client.dto.*;
 import trip.domain.booking.BookingDecision;
 import trip.domain.planning.TravelPolicy;
@@ -15,23 +14,31 @@ import trip.domain.planning.TravelPolicy;
 import java.util.function.Consumer;
 
 /**
- *  普通消息进入执行图，独立的用户确认和取消始终绕开模型和图恢复。
- **/
+ * 普通消息进入执行图，独立的用户确认和取消始终绕开模型和图恢复。
+ */
 @Service("chatService")
-public class ChatCmdExe implements ChatTurnHandler, TripChatService {
-    /** 普通消息交给执行图。新任务和恢复任务共用同一条处理路径。 */
+public class ChatCmdExe implements TripChatExecutor {
+    /**
+     * 普通消息交给执行图。新任务和恢复任务共用同一条处理路径。
+     */
     @Resource
     private TravelGraphRunner graph;
 
-    /** 本轮查价与确认共用的模拟供应规则。 */
+    /**
+     * 本轮查价与确认共用的模拟供应规则。
+     */
     @Resource
     private TravelPolicy policy;
 
-    /** 独立审批也需要工作副本，但不继承规划任务的调用额度。 */
+    /**
+     * 独立审批也需要工作副本，但不继承规划任务的调用额度。
+     */
     @Resource
     private ExecutionBudgetFactory budgets;
 
-    /** 审批入口只接受带报价编号的用户决定。 */
+    /**
+     * 审批入口只接受带报价编号的用户决定。
+     */
     @Resource
     private BookingDecisionCmdExe booking;
 
@@ -48,7 +55,9 @@ public class ChatCmdExe implements ChatTurnHandler, TripChatService {
         return handleRun(GraphRun.transientRun(),snapshot,text,emit);
     }
 
-    /** 待确认报价会锁定当前方案，必须先确认或取消，才能启动下一轮对话。 */
+    /**
+     * 待确认报价会锁定当前方案，必须先确认或取消，才能启动下一轮对话。
+     */
     @Override public AgentResult handleRun(GraphRun run, AgentSnapshot snapshot, String text,
                                            Consumer<AgentEvent> emit) throws Exception {
         if (snapshot.getPending()!=null) throw new BizException(409,"请先确认或取消当前报价。");

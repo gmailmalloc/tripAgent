@@ -40,7 +40,9 @@ class SummaryPolicyTest {
         String complex="我喜欢茶文化，但是只有妈妈早餐不吃辣";
         assertEquals(complex, MemoryCoverage.inspect(1,complex,facts).getRemaining());
         assertFalse(MemoryCoverage.inspect(1,"我不喜欢茶文化",List.of(fact("喜欢茶文化"))).getRemaining().isEmpty());
-        // 纯查询由路由标记。未标记的混合语句必须保留完整原文。
+        /*
+         * 纯查询由路由标记。未标记的混合语句必须保留完整原文。
+         */
         String mixed = "我不吃辣，住宿费用多少？";
         assertEquals(mixed,MemoryCoverage.inspect(1,mixed,facts).getRemaining());
         assertFalse(MemoryCoverage.inspect(3,"我喜欢茶文化，早餐不吃辣。",facts).getRemaining().isEmpty());
@@ -95,9 +97,10 @@ class SummaryPolicyTest {
         ConversationSummary s=ConversationSummary.empty(0);
         s=new HistoryConsolidator(fail, budget, policy, resources).advance(s,rows,2,true);
         assertTrue(s.isRetryPending());
+
         /**
-         *  同轮的语义写入不能清除失败状态
-         **/
+         * 同轮的语义写入不能清除失败状态
+         */
         s=s.advance(0,s.getMemory());
         s=Json.read(Json.stringify(s),ConversationSummary.class);
         s=new HistoryConsolidator(fail, budget, policy, resources).advance(s,rows,4,false);

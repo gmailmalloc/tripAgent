@@ -18,13 +18,23 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 
-/** 同一日程版本可产生新试算或新余票，故单独维护仓储版本。 */
+/**
+ * 同一日程版本可产生新试算或新余票，故单独维护仓储版本。
+ */
 final class SQLiteTripRepository implements TripRepository {
-    /** 绑定当前事务，行程和会话引用在同一事务内提交。 */
+    /**
+     * 绑定当前事务，行程和会话引用在同一事务内提交。
+     */
     private final Connection db;
-    /** 核对方案试算结果时使用与规划阶段相同的计价规则。 */
+
+    /**
+     * 核对方案试算结果时使用与规划阶段相同的计价规则。
+     */
     private final TravelPolicy policy;
-    /** 记录行程内容是否影响已锁定的房票方案，供事务结束前检查。 */
+
+    /**
+     * 记录行程内容是否影响已锁定的房票方案，供事务结束前检查。
+     */
     private final AggregateChanges changes;
 
     SQLiteTripRepository(Connection db, AggregateChanges changes, TravelPolicy policy) {
@@ -33,7 +43,9 @@ final class SQLiteTripRepository implements TripRepository {
         this.db = db;
     }
 
-    /** 行程表中的业务快照。仓储版本单独存于表列，行程业务版本保存在行程对象中。 */
+    /**
+     * 行程表中的业务快照。仓储版本单独存于表列，行程业务版本保存在行程对象中。
+     */
     @Value
     private static class Data {
         private Trip trip;
@@ -55,7 +67,9 @@ final class SQLiteTripRepository implements TripRepository {
         }
     }
 
-    /** 组合业务快照和仓储版本，并核对对象中的行程标识是否与查询键一致。 */
+    /**
+     * 组合业务快照和仓储版本，并核对对象中的行程标识是否与查询键一致。
+     */
     private TripPlan restorePlan(ResultSet row, String tripId) throws SQLException {
         Data data = Json.read(row.getString("data"), Data.class);
         TripPlan plan = new TripPlan(data.getTrip(), data.getPlan(), data.getTicket(),
@@ -64,7 +78,9 @@ final class SQLiteTripRepository implements TripRepository {
         return plan;
     }
 
-    /** 先检查方案，再判断本次修改是否涉及行程、试算或票务。单独刷新饭店推荐也会推进仓储版本。 */
+    /**
+     * 先检查方案，再判断本次修改是否涉及行程、试算或票务。单独刷新饭店推荐也会推进仓储版本。
+     */
     @Override
     public void save(String sessionId, TripPlan plan, long expectedVersion) {
         try {
@@ -77,13 +93,17 @@ final class SQLiteTripRepository implements TripRepository {
         }
     }
 
-    /** 仓储版本用于避免并发覆盖，业务校验用于识别过期的试算或余票。 */
+    /**
+     * 仓储版本用于避免并发覆盖，业务校验用于识别过期的试算或余票。
+     */
     private void verifyPlan(TripPlan plan, long expectedVersion) {
         if (expectedVersion < -1 || expectedVersion >= 0 && plan.getStorageVersion() != expectedVersion) throw stale();
         plan.verifyVersion(policy);
     }
 
-    /** 新增行程从仓储版本 0 开始。更新同时匹配行程编号、所属会话和原版本。 */
+    /**
+     * 新增行程从仓储版本 0 开始。更新同时匹配行程编号、所属会话和原版本。
+     */
     private void writePlan(String sessionId, TripPlan plan, long expectedVersion) throws SQLException {
         String sql = expectedVersion == -1
                 ? "INSERT INTO trips(data,trip_id,session_id,version) VALUES(?,?,?,0) ON CONFLICT(trip_id) DO NOTHING"
@@ -97,7 +117,9 @@ final class SQLiteTripRepository implements TripRepository {
         }
     }
 
-    /** 只删除版本匹配且已不再被所属会话引用的行程。 */
+    /**
+     * 只删除版本匹配且已不再被所属会话引用的行程。
+     */
     @Override
     public void delete(String tripId, long expectedVersion) {
         try {

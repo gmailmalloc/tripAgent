@@ -30,11 +30,13 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- *  一个工具只有一个入口。LangChain4j 从 @Tool 方法生成声明，同一参数类型负责实际解码。
- **/
+ * 一个工具只有一个入口。LangChain4j 从 @Tool 方法生成声明，同一参数类型负责实际解码。
+ */
 @Value
 class ToolBinding<I extends Input, R> {
-    /** 按工具名建立绑定表。类初始化时扫描工具方法，缺少绑定或声明不匹配会立即报错。 */
+    /**
+     * 按工具名建立绑定表。类初始化时扫描工具方法，缺少绑定或声明不匹配会立即报错。
+     */
     private static final Map<String, ToolBinding<?, ?>> ALL = Arrays.stream(TripTools.class.getDeclaredMethods())
             .filter(method -> method.isAnnotationPresent(Tool.class))
             .map(ToolBinding::from)
@@ -42,25 +44,47 @@ class ToolBinding<I extends Input, R> {
 
     static ToolBinding<?, ?> find(String name) { return ALL.get(name); }
 
-    /** 按工具名排序生成稳定的声明列表，具体能向模型开放哪些工具由本轮决策决定。 */
+    /**
+     * 按工具名排序生成稳定的声明列表，具体能向模型开放哪些工具由本轮决策决定。
+     */
     static List<ToolSpecification> specifications() {
         return ALL.values().stream().map(ToolBinding::getSpecification)
                 .sorted(Comparator.comparing(ToolSpecification::name)).toList();
     }
 
-    /** 模型参数要解码成的 Java 类型，无参工具也使用明确的空参数类型。 */
+    /**
+     * 模型参数要解码成的 Java 类型，无参工具也使用明确的空参数类型。
+     */
     private Class<I> inputType;
-    /** 实际业务返回类型，用于校验方法签名和恢复只读查询缓存。 */
+
+    /**
+     * 实际业务返回类型，用于校验方法签名和恢复只读查询缓存。
+     */
     private Class<R> outputType;
-    /** 将已解码的参数交给对应的 {@link TripTools} 方法。 */
+
+    /**
+     * 将已解码的参数交给对应的 {@link TripTools} 方法。
+     */
     private BiFunction<TripTools, I, R> handler;
-    /** 把业务返回值包装成可生成模型回执、展示步骤并更新上下文的结果。 */
+
+    /**
+     * 把业务返回值包装成可生成模型回执、展示步骤并更新上下文的结果。
+     */
     private Function<R, ? extends ToolResult<R>> result;
-    /** 从参数和工作副本提取查询依赖，用于合批去重和结果复用。试算工具不提供此函数。 */
+
+    /**
+     * 从参数和工作副本提取查询依赖，用于合批去重和结果复用。试算工具不提供此函数。
+     */
     private BiFunction<I, AgentContext, ToolDependencies> dependencies;
-    /** 展示给模型的工具名称、用途和参数约束。 */
+
+    /**
+     * 展示给模型的工具名称、用途和参数约束。
+     */
     private ToolSpecification specification;
-    /** 提供进度名称并声明是否允许作为独立查询并行执行。 */
+
+    /**
+     * 提供进度名称并声明是否允许作为独立查询并行执行。
+     */
     private Step step;
 
     static final class NoArguments implements Input {}
@@ -69,7 +93,9 @@ class ToolBinding<I extends Input, R> {
         return !type.isPrimitive() && !type.isInterface() && !type.isArray() && type != String.class;
     }
 
-    /** 反射仅提取 SDK 声明。参数、实际方法和结果处理在编译期配对。 */
+    /**
+     * 反射仅提取 SDK 声明。参数、实际方法和结果处理在编译期配对。
+     */
     private static ToolBinding<?, ?> from(Method method) {
         switch (method.getAnnotation(Tool.class).name()) {
             case ToolContract.SEARCH_ATTRACTIONS:
@@ -103,7 +129,9 @@ class ToolBinding<I extends Input, R> {
         return create(method, input, output, handler, result, dependencies);
     }
 
-    /** 从方法注解生成工具说明，核对输入输出，再将参数结构调整为客户端约定的格式。 */
+    /**
+     * 从方法注解生成工具说明，核对输入输出，再将参数结构调整为客户端约定的格式。
+     */
     private static <I extends Input, R> ToolBinding<I,R> create(Method method, Class<I> input, Class<R> output,
             BiFunction<TripTools,I,R> handler, Function<R,? extends ToolResult<R>> result,
             BiFunction<I,AgentContext,ToolDependencies> dependencies) {
@@ -113,7 +141,9 @@ class ToolBinding<I extends Input, R> {
         return new ToolBinding<>(input, output, handler, result, dependencies, spec.toBuilder().parameters(params).build(), step);
     }
 
-    /** 核对方法实际签名与绑定表，只有声明可合批的查询才应配置依赖键。 */
+    /**
+     * 核对方法实际签名与绑定表，只有声明可合批的查询才应配置依赖键。
+     */
     private static Step validateSignature(Method method, Class<?> input, Class<?> output, boolean batch) {
         Step step = method.getAnnotation(Step.class);
         boolean noArguments = input == NoArguments.class;
@@ -124,7 +154,9 @@ class ToolBinding<I extends Input, R> {
         return step;
     }
 
-    // 现有协议直接接收参数字段，不增加外层 request。
+    /**
+     * 现有协议直接接收参数字段，不增加外层 request。
+     */
     private static JsonObjectSchema parameters(Class<?> input, ToolSpecification spec) {
         if (input == NoArguments.class) return JsonObjectSchema.builder().additionalProperties(false).build();
         JsonSchemaElement root = spec.parameters().properties().values().iterator().next();
@@ -132,8 +164,8 @@ class ToolBinding<I extends Input, R> {
     }
 
     /**
-     *  适配旧协议中的 snake_case、中文枚举、可选补丁和 ISO 日期。
-     **/
+     * 适配旧协议中的 snake_case、中文枚举、可选补丁和 ISO 日期。
+     */
     private static JsonObjectSchema requestSchema(Class<?> type, JsonObjectSchema generated) {
         Builder builder = JsonObjectSchema.builder().additionalProperties(false);
         List<String> required = new ArrayList<>();
@@ -145,7 +177,9 @@ class ToolBinding<I extends Input, R> {
         return builder.required(required).build();
     }
 
-    /** 递归处理数组、嵌套对象与枚举，让模型看到的字段类型与参数解码约定一致。 */
+    /**
+     * 递归处理数组、嵌套对象与枚举，让模型看到的字段类型与参数解码约定一致。
+     */
     private static JsonSchemaElement adapt(Type type, JsonSchemaElement generated, String description) {
         if (generated instanceof JsonArraySchema && type instanceof ParameterizedType) {
             Type itemType = ((ParameterizedType) type).getActualTypeArguments()[0];
@@ -175,17 +209,23 @@ class ToolBinding<I extends Input, R> {
         throw new IllegalStateException("未支持的工具参数类型 " + type);
     }
 
-    /** 按绑定的请求类型解析模型参数，执行和计算缓存键共用同一份结果。 */
+    /**
+     * 按绑定的请求类型解析模型参数，执行和计算缓存键共用同一份结果。
+     */
     I decode(String arguments) {
         return Json.read(arguments, inputType);
     }
 
-    /** 根据工具名和业务依赖生成查询键，返回空值表示必须实际执行。 */
+    /**
+     * 根据工具名和业务依赖生成查询键，返回空值表示必须实际执行。
+     */
     Key key(Input input, AgentContext state) {
         return dependencies == null ? null : Key.of(specification.name(), dependencies.apply(inputType.cast(input), state));
     }
 
-    /** 调用绑定的业务方法，并把结果包装成对应的工具回执对象。 */
+    /**
+     * 调用绑定的业务方法，并把结果包装成对应的工具回执对象。
+     */
     ToolResult<R> invoke(TripTools tools, Input input) {
         return result.apply(handler.apply(tools, inputType.cast(input)));
     }
@@ -195,7 +235,9 @@ class ToolBinding<I extends Input, R> {
         return asRead(invoke(tools, input));
     }
 
-    /** 使用当前工具的返回类型解析检查点回执，恢复只读结果时无需再次请求供应商。 */
+    /**
+     * 使用当前工具的返回类型解析检查点回执，恢复只读结果时无需再次请求供应商。
+     */
     ToolResult.Read<?> restore(ToolCallGuard.Read item) {
         if (!step.batch()) throw new IllegalStateException("无效的工具检查点");
         R value = Json.read(item.getPayload(), outputType);
