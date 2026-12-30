@@ -1,0 +1,5 @@
+starlette==1.11.2
+uvicorn==0.58.0
+httpx==0.29.0
+# Starlette 离线 TestClient。
+httpx2==2.18.2

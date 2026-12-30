@@ -1,0 +1,151 @@
+{
+  "policy": {
+    "hotels": [
+      {
+        "tier": "comfort",
+        "name": "舒适型酒店",
+        "nightly_cny": 360
+      },
+      {
+        "tier": "economy",
+        "name": "经济型酒店",
+        "nightly_cny": 220
+      }
+    ],
+    "ticket_unit_cny": 100,
+    "capacity": 10,
+    "stock": {
+      "热门特展": 0
+    },
+    "quote_seconds": 300,
+    "dining_options": [
+      "清淡",
+      "素食"
+    ]
+  },
+  "ticketed": [
+    {
+      "name": "特展",
+      "theme": "展览",
+      "ticket_required": true
+    },
+    {
+      "name": "热门特展",
+      "theme": "展览",
+      "ticket_required": true
+    },
+    {
+      "name": "文化馆",
+      "theme": "传统文化",
+      "ticket_required": true
+    }
+  ],
+  "cities": [
+    {
+      "aliases": [
+        "杭州",
+        "杭州市"
+      ],
+      "attractions": [
+        {
+          "name": "西湖",
+          "theme": "自然"
+        },
+        {
+          "name": "河坊街",
+          "theme": "历史建筑"
+        },
+        {
+          "name": "龙井村",
+          "theme": "茶文化"
+        }
+      ],
+      "restaurants": [
+        {
+          "name": "湖畔小馆",
+          "specialty": "龙井虾仁",
+          "flavor": "清淡"
+        },
+        {
+          "name": "运河人家",
+          "specialty": "东坡肉",
+          "flavor": "浓香"
+        }
+      ],
+      "preferences": {
+        "素食": [
+          {
+            "name": "茶园素斋",
+            "specialty": "龙井豆腐",
+            "flavor": "素食"
+          },
+          {
+            "name": "西湖素坊",
+            "specialty": "油焖春笋",
+            "flavor": "素食"
+          }
+        ]
+      }
+    },
+    {
+      "aliases": [
+        "成都",
+        "成都市"
+      ],
+      "restaurants": [
+        {
+          "name": "锦里小馆",
+          "specialty": "甜水面",
+          "flavor": "可选不辣"
+        },
+        {
+          "name": "蓉城食坊",
+          "specialty": "开水白菜",
+          "flavor": "清淡"
+        }
+      ]
+    }
+  ],
+  "fallback": {
+    "attractions": [
+      {
+        "name": "{city}城市公园",
+        "theme": "自然"
+      },
+      {
+        "name": "{city}老街",
+        "theme": "历史建筑"
+      },
+      {
+        "name": "{city}文化街区",
+        "theme": "人文"
+      }
+    ],
+    "restaurants": [
+      {
+        "name": "{city}老字号",
+        "specialty": "当地招牌菜",
+        "flavor": "地方风味"
+      },
+      {
+        "name": "{city}小馆",
+        "specialty": "时令蔬菜",
+        "flavor": "清淡"
+      }
+    ],
+    "preferences": {
+      "素食": [
+        {
+          "name": "{city}素食坊",
+          "specialty": "时蔬拼盘",
+          "flavor": "素食"
+        },
+        {
+          "name": "{city}素斋馆",
+          "specialty": "菌菇豆腐",
+          "flavor": "素食"
+        }
+      ]
+    }
+  }
+}

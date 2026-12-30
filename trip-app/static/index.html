@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f8faf8">
+<title>Trip Agent · 旅行助手</title>
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<div id="workspace">
+  <button class="scrim" aria-label="收起侧栏" hidden></button>
+  <aside id="history" aria-label="历史会话">
+    <header class="bar">
+      <div class="brand"><img src="/mark.svg" alt="" width="36" height="36">Trip Agent</div>
+      <button class="icon-button" data-toggle="history" aria-label="收起对话列表" title="收起对话列表" data-icon="panel"></button>
+    </header>
+    <div class="history-tools">
+      <button id="new" class="primary" disabled><i data-icon="plus"></i>新建对话</button>
+      <label class="search"><i data-icon="search"></i><input id="filter" type="search" placeholder="搜索对话" aria-label="搜索对话标题"></label>
+    </div>
+    <h2 class="mini-title">历史对话</h2>
+    <nav id="sessions" aria-label="切换对话"></nav>
+    <footer>
+      <button class="help" id="help"><i data-icon="help"></i>使用说明</button>
+      <div class="model"><span class="model-mark" data-icon="model"></span><div><strong id="model-name">旅行助手</strong><span id="status">正在连接</span></div></div>
+    </footer>
+  </aside>
+  <main>
+    <header class="bar">
+      <button class="icon-button" data-toggle="history" aria-label="打开对话列表" title="打开对话列表" data-icon="panel"></button>
+      <h1 id="chat-name">旅行对话</h1>
+      <span id="saved"></span>
+      <button class="icon-button" data-toggle="itinerary" title="打开行程" aria-label="打开行程" data-icon="right"></button>
+    </header>
+    <div id="scroll">
+      <div class="welcome" id="welcome">
+        <img class="lake" src="/westlake.svg" width="760" height="254" alt="湖面上的小舟、石拱桥与远山">
+        <h2>这次，想去哪里走走？</h2>
+        <p>按天安排景点，试算酒店与门票。也可以单独问问当地美食。</p>
+        <div class="prompts">
+          <button data-ask="{日期}出发，2人去杭州3天，房票预算800元，第2天看特展。先试舒适型，超预算就换经济型，查票并安排每天的景点，不报价。"><i data-icon="map"></i><b>杭州三天两晚</b><span>2 人 · 房票 ¥800</span></button>
+          <button data-ask="请推荐杭州当地的特色饭店，我喜欢清淡口味。"><i data-icon="meal"></i><b>杭州特色饭店</b><span>招牌菜与口味</span></button>
+          <button data-ask="{日期}出发，2人去成都2天，预算700元，第1天看热门特展。若无票允许换景点，帮我安排日程并查票。"><i data-icon="ticket"></i><b>成都看展</b><span>无票时改选景点</span></button>
+        </div>
+      </div>
+      <div id="messages" role="log" aria-label="对话消息" aria-live="polite"></div>
+    </div>
+    <div id="composer-area">
+      <div class="notice" id="notice" role="alert" hidden><span></span><button type="button" id="retry">重试</button><button id="dismiss" class="icon-button" data-icon="close" aria-label="关闭提示"></button></div>
+      <div id="recovery" class="notice" role="status" hidden>
+        <span></span>
+        <button type="button" id="resume-run">继续执行</button>
+        <button type="button" id="discard-run">放弃</button>
+      </div>
+      <form id="composer">
+        <textarea id="text" rows="1" placeholder="告诉我你的旅行计划，或直接调整行程…" aria-label="输入消息" disabled></textarea>
+        <div class="composer-end">
+          <button type="button" id="context" aria-controls="itinerary" title="查看行程与报价"><i data-icon="pin"></i><span>查看行程</span></button>
+          <span id="progress" role="status" hidden></span>
+          <button class="send primary" type="submit" id="send" aria-label="发送" title="发送 (Enter)" data-icon="send" disabled></button>
+        </div>
+      </form>
+      <div class="disclaimer"><i data-icon="shield"></i>预算只含酒店与门票 · 所有数据及预订均为模拟</div>
+    </div>
+  </main>
+  <aside id="itinerary" aria-label="行程与报价">
+    <header class="bar">
+      <h2>行程与报价</h2>
+      <button id="show-routes" aria-controls="details" hidden>每日行程<i data-icon="down"></i></button>
+      <button class="icon-button" data-toggle="itinerary" data-icon="right" title="收起行程" aria-label="收起行程"></button>
+    </header>
+    <div id="details" tabindex="-1"></div>
+  </aside>
+</div>
+<dialog id="modal" aria-labelledby="modal-title">
+  <h2 id="modal-title"></h2><div id="description"></div>
+  <form method="dialog"><button value="cancel" id="cancel">取消</button><button value="ok" class="primary" id="accept">确定</button></form>
+</dialog>
+</body>
+</html>

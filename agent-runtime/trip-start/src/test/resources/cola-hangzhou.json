@@ -1,0 +1,318 @@
+[
+  {
+    "text": "我喜欢茶文化。",
+    "route": "WORKFLOW/PREFERENCE",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"UPDATE_PREFERENCE\",\"memory_operations\":[{\"op\":\"ADD\",\"evidence\":\"我喜欢茶文化。\",\"subject\":\"我\",\"key\":\"兴趣\",\"value\":\"茶文化\"}]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "妈妈喜欢清淡口味。",
+    "route": "WORKFLOW/PREFERENCE",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"UPDATE_PREFERENCE\",\"memory_operations\":[{\"op\":\"ADD\",\"evidence\":\"妈妈喜欢清淡口味。\",\"subject\":\"妈妈\",\"key\":\"口味\",\"value\":\"清淡\"}]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "2027-04-16 出发，2人去杭州3天，房票预算800元，第2天看特展。先试舒适型，超预算就换经济型，查票并安排每天的景点，不报价。",
+    "route": "AGENT",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"CREATE_TRIP\",\"changes\":{\"destination\":\"杭州\",\"start_date\":\"2027-04-16\",\"qty\":2,\"days\":3,\"budget\":800,\"ticket_name\":\"特展\",\"ticket_day\":2},\"hotel_tier\":\"comfort\",\"alternatives\":[\"HOTEL_TIER\"],\"queries\":[\"TICKET\"],\"evidence\":[{\"field\":\"DESTINATION\",\"effect\":\"ALLOW\",\"source\":\"2人去杭州3天\",\"value\":\"杭州\"},{\"field\":\"START_DATE\",\"effect\":\"ALLOW\",\"source\":\"2027-04-16 出发\",\"value\":\"2027-04-16\"},{\"field\":\"QTY\",\"effect\":\"ALLOW\",\"source\":\"2人去杭州3天\",\"value\":\"2\"},{\"field\":\"DAYS\",\"effect\":\"ALLOW\",\"source\":\"2人去杭州3天\",\"value\":\"3\"},{\"field\":\"BUDGET\",\"effect\":\"ALLOW\",\"source\":\"房票预算800元\",\"value\":\"800\"},{\"field\":\"TICKET_NAME\",\"effect\":\"ALLOW\",\"source\":\"第2天看特展\",\"value\":\"特展\"},{\"field\":\"TICKET_DAY\",\"effect\":\"ALLOW\",\"source\":\"第2天看特展\",\"value\":\"2\"},{\"field\":\"HOTEL_TIER\",\"effect\":\"ALLOW\",\"source\":\"先试舒适型\",\"value\":\"comfort\"},{\"field\":\"CHANGE_HOTEL\",\"effect\":\"ALLOW\",\"source\":\"超预算就换经济型\"}]}",
+        "calls": []
+      },
+      {
+        "stage": "model",
+        "text": "",
+        "calls": [
+          {
+            "id": "t3-1-0",
+            "name": "search_attractions",
+            "arguments": "{}"
+          },
+          {
+            "id": "t3-1-1",
+            "name": "search_hotels",
+            "arguments": "{}"
+          },
+          {
+            "id": "t3-1-2",
+            "name": "check_tickets",
+            "arguments": "{}"
+          }
+        ]
+      },
+      {
+        "stage": "model",
+        "text": "",
+        "calls": [
+          {
+            "id": "t3-2-0",
+            "name": "evaluate_itinerary",
+            "arguments": "{\"hotel_tier\":\"comfort\",\"schedule\":[{\"day\":1,\"attractions\":[\"西湖\",\"河坊街\"]},{\"day\":2,\"attractions\":[\"特展\"]},{\"day\":3,\"attractions\":[\"龙井村\"]}]}"
+          }
+        ]
+      },
+      {
+        "stage": "model",
+        "text": "",
+        "calls": [
+          {
+            "id": "t3-3-0",
+            "name": "evaluate_itinerary",
+            "arguments": "{\"hotel_tier\":\"economy\"}"
+          }
+        ]
+      },
+      {
+        "stage": "model",
+        "text": "已完成",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "每天去哪些景点？",
+    "route": "QUERY/QUERY",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"QUERY\",\"queries\":[\"ITINERARY\"]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "按妈妈的偏好推荐杭州特色饭店。",
+    "route": "AGENT",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"RECOMMEND_FOOD\",\"dining_preference\":\"清淡\"}",
+        "calls": []
+      },
+      {
+        "stage": "model",
+        "text": "",
+        "calls": [
+          {
+            "id": "t5-1-0",
+            "name": "find_restaurants",
+            "arguments": "{}"
+          }
+        ]
+      },
+      {
+        "stage": "model",
+        "text": "已完成",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "刚才推荐的餐厅有什么招牌菜？",
+    "route": "QUERY/QUERY",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"QUERY\",\"queries\":[\"RESTAURANTS\"]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "两张特展门票已经锁定了吗？",
+    "route": "QUERY/QUERY",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"QUERY\",\"queries\":[\"TICKET\"]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "酒店加门票一共多少钱，还剩多少预算？",
+    "route": "QUERY/QUERY",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"QUERY\",\"queries\":[\"TOTAL\",\"REMAINING\"]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "房票预算改成1000元，其他不变。",
+    "route": "WORKFLOW/MODIFY",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"MODIFY_TRIP\",\"changes\":{\"budget\":1000},\"evidence\":[{\"field\":\"BUDGET\",\"effect\":\"ALLOW\",\"source\":\"房票预算改成1000元\",\"value\":\"1000\"}]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "现在换成舒适型酒店，日程不变。",
+    "route": "WORKFLOW/MODIFY",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"MODIFY_TRIP\",\"hotel_tier\":\"comfort\",\"evidence\":[{\"field\":\"HOTEL_TIER\",\"effect\":\"ALLOW\",\"source\":\"现在换成舒适型酒店\",\"value\":\"comfort\"}]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "妈妈现在想吃素食。",
+    "route": "WORKFLOW/PREFERENCE",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"UPDATE_PREFERENCE\",\"memory_operations\":[{\"op\":\"UPDATE\",\"evidence\":\"妈妈现在想吃素食。\",\"target_id\":\"$mother\",\"expected_version\":1,\"value\":\"素食\"}]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "按新口味再推荐两家特色饭店。",
+    "route": "AGENT",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"RECOMMEND_FOOD\",\"dining_preference\":\"素食\"}",
+        "calls": []
+      },
+      {
+        "stage": "model",
+        "text": "",
+        "calls": [
+          {
+            "id": "t12-1-0",
+            "name": "find_restaurants",
+            "arguments": "{}"
+          }
+        ]
+      },
+      {
+        "stage": "model",
+        "text": "已完成",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "忘掉妈妈的口味偏好。",
+    "route": "WORKFLOW/PREFERENCE",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"UPDATE_PREFERENCE\",\"memory_operations\":[{\"op\":\"DELETE\",\"evidence\":\"忘掉妈妈的口味偏好。\",\"target_id\":\"$mother\",\"expected_version\":2}]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "第2天改看热门特展。查票，没票就换景点，选文化馆，保留舒适型酒店。",
+    "route": "AGENT",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"OPTIMIZE_TRIP\",\"changes\":{\"ticket_name\":\"热门特展\"},\"alternatives\":[\"TICKET\"],\"hotel_tier\":\"comfort\",\"queries\":[\"TICKET\"],\"evidence\":[{\"field\":\"TICKET_NAME\",\"effect\":\"ALLOW\",\"source\":\"第2天改看热门特展\",\"value\":\"热门特展\"},{\"field\":\"CHANGE_TICKET\",\"effect\":\"ALLOW\",\"source\":\"没票就换景点\"},{\"field\":\"HOTEL_TIER\",\"effect\":\"ALLOW\",\"source\":\"保留舒适型酒店\",\"value\":\"comfort\"}]}",
+        "calls": []
+      },
+      {
+        "stage": "model",
+        "text": "",
+        "calls": [
+          {
+            "id": "t14-1-0",
+            "name": "search_attractions",
+            "arguments": "{}"
+          },
+          {
+            "id": "t14-1-1",
+            "name": "search_hotels",
+            "arguments": "{}"
+          },
+          {
+            "id": "t14-1-2",
+            "name": "check_tickets",
+            "arguments": "{}"
+          }
+        ]
+      },
+      {
+        "stage": "model",
+        "text": "",
+        "calls": [
+          {
+            "id": "t14-2-0",
+            "name": "evaluate_itinerary",
+            "arguments": "{\"hotel_tier\":\"comfort\",\"alternative\":\"文化馆\",\"schedule\":[{\"day\":1,\"attractions\":[\"西湖\",\"河坊街\"]},{\"day\":2,\"attractions\":[\"文化馆\"]},{\"day\":3,\"attractions\":[\"龙井村\"]}]}"
+          }
+        ]
+      },
+      {
+        "stage": "model",
+        "text": "",
+        "calls": [
+          {
+            "id": "t14-3-0",
+            "name": "check_tickets",
+            "arguments": "{}"
+          }
+        ]
+      },
+      {
+        "stage": "model",
+        "text": "已完成",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "请按当前方案申请模拟报价。",
+    "route": "WORKFLOW/PREVIEW_QUOTE",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"PREVIEW_QUOTE\",\"evidence\":[{\"field\":\"QUOTE\",\"effect\":\"ALLOW\",\"source\":\"请按当前方案申请模拟报价。\"}]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "取消",
+    "route": "DECISION",
+    "approved": false,
+    "steps": []
+  },
+  {
+    "text": "确认预算后，再申请一次模拟报价。",
+    "route": "WORKFLOW/PREVIEW_QUOTE",
+    "steps": [
+      {
+        "stage": "intent",
+        "text": "{\"type\":\"PREVIEW_QUOTE\",\"evidence\":[{\"field\":\"QUOTE\",\"effect\":\"ALLOW\",\"source\":\"确认预算后，再申请一次模拟报价。\"}]}",
+        "calls": []
+      }
+    ]
+  },
+  {
+    "text": "确认",
+    "route": "DECISION",
+    "approved": true,
+    "steps": []
+  }
+]

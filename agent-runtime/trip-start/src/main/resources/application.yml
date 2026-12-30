@@ -1,0 +1,62 @@
+spring:
+  config:
+    import: "classpath:trip-defaults.properties"
+  application:
+    name: trip-agent
+  profiles:
+    default: online
+    group:
+      prod: online
+  main:
+    banner-mode: "off"
+  web:
+    resources:
+      add-mappings: false
+
+# 网页由 trip-app 提供。运行时只在本机监听。
+server:
+  address: 127.0.0.1
+  port: ${trip.port:8766}
+  error:
+    include-message: never
+    include-stacktrace: never
+
+trip:
+  llm:
+    connect-timeout: 10s
+    read-timeout: 90s
+    intent-json: ${trip.intent.json:true}
+    summary-json: ${trip.summary.json:true}
+  # 兼容原有上下文配置名称，其余执行与上下文默认值来自 trip-defaults.properties。
+  budget:
+    capacity: ${trip.context.tokens:${default.context.capacity}}
+    output: ${trip.output.tokens:${default.context.output}}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: online
+    # 兼容已有部署，只在 online 引入本机未入库的配置。
+    import: "optional:file:${trip.home:.}/.env[.properties]"
+
+trip:
+  database: ${TRIP_DB_PATH:${trip.home:.}/.data/trips-learning.db}
+  llm:
+    base-url: ${TRIP_BASE_URL:https://model.zhenguanyu.com}
+    model: ${TRIP_MODEL:model-glm-5.4}
+    api-key: ${TRIP_API_KEY:}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: test
+
+# 独立测试库和模型配置，不继承线上密钥。默认使用本机 OpenAI 兼容服务。
+trip:
+  database: ${TRIP_TEST_DB_PATH:${trip.home:.}/.data/trips-learning-test.db}
+  llm:
+    base-url: ${TRIP_TEST_BASE_URL:http://127.0.0.1:11434/v1}
+    model: ${TRIP_TEST_MODEL:model-glm-5.4}
+    api-key: ${TRIP_TEST_API_KEY:local-test}

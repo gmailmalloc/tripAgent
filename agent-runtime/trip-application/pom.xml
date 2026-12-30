@@ -1,0 +1,33 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>local.trip</groupId>
+    <artifactId>agent-runtime</artifactId>
+    <version>1.0.0</version>
+  </parent>
+  <artifactId>trip-application</artifactId>
+  <dependencies>
+    <dependency>
+      <groupId>jakarta.annotation</groupId><artifactId>jakarta.annotation-api</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.bsc.langgraph4j</groupId><artifactId>langgraph4j-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework</groupId><artifactId>spring-context</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>local.trip</groupId><artifactId>trip-client</artifactId><version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>local.trip</groupId><artifactId>trip-domain</artifactId><version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>dev.langchain4j</groupId><artifactId>langchain4j</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.knuddels</groupId><artifactId>jtokkit</artifactId>
+    </dependency>
+  </dependencies>
+</project>

@@ -1,0 +1,28 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Local session data and checkpoints
+.data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+
+# Maven, Python and runtime files
+target/
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+
+# Editor and macOS metadata
+.idea/
+*.iml
+.DS_Store
