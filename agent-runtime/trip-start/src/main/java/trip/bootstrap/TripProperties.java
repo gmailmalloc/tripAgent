@@ -62,6 +62,29 @@ public class TripProperties {
         private boolean intentJson;
         private boolean summaryJson;
 
+        /**
+         * 规划使用主模型，提取和摘要可以指定同一网关的其他模型。未单独指定时保持单模型部署。
+         */
+        private String intentModel;
+        private String memoryModel;
+        private Integer intentInitialOutput;
+        private Integer planningOutput;
+        private Integer memoryOutput;
+
+        @Override
+        public String getIntentModel() {
+            return resolveModel(intentModel);
+        }
+
+        @Override
+        public String getMemoryModel() {
+            return resolveModel(memoryModel);
+        }
+
+        private String resolveModel(String override) {
+            return override == null || override.trim().isEmpty() ? getModel() : override.trim();
+        }
+
         @Override public String getModel() { return model == null ? null : model.trim(); }
 
         /**

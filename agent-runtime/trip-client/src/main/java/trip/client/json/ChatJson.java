@@ -93,8 +93,16 @@ public final class ChatJson {
             }
             int input = 0;
             int output = -1;
+            Integer reasoning = null;
             while (parser.nextToken() != JsonToken.END_OBJECT) {
                 String key = parser.currentName();
+                if ("completion_tokens_details".equals(key)) {
+                    parser.nextToken();
+                    JsonNode details = context.readTree(parser);
+                    JsonNode value = details == null ? null : details.get("reasoning_tokens");
+                    if (value != null && value.isInt() && value.intValue() >= 0) reasoning = value.intValue();
+                    continue;
+                }
                 if (!nextIsInteger(parser)) {
                     parser.skipChildren();
                     continue;
@@ -102,7 +110,8 @@ public final class ChatJson {
                 if ("prompt_tokens".equals(key)) input = parser.getIntValue();
                 if ("completion_tokens".equals(key)) output = parser.getIntValue();
             }
-            return input > 0 && output >= 0 ? new CompletionChunk.Usage(input, output) : null;
+            if (reasoning != null && reasoning > output) reasoning = null;
+            return input > 0 && output >= 0 ? new CompletionChunk.Usage(input, output, reasoning) : null;
         }
 
         private boolean nextIsInteger(JsonParser parser) throws IOException {

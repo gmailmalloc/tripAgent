@@ -5,6 +5,9 @@ import trip.application.agent.AgentContext;
 import trip.application.tool.ToolBinding.NoArguments;
 import trip.client.dto.ToolDependencies;
 import trip.client.json.Json;
+import trip.domain.planning.TravelPolicy;
+import trip.domain.dining.DiningPreference;
+import trip.domain.ticket.TicketAvailability;
 import trip.domain.trip.Trip;
 import java.util.*;
 
@@ -44,13 +47,44 @@ public final class ToolCallGuard {
      * 同一城市的不同口味分别缓存，避免复用不符合当前偏好的推荐。
      */
     static ToolDependencies restaurants(NoArguments ignored, AgentContext state) {
-        return new ToolDependencies.Restaurants(state.getTrip().getDestination(), state.diningPreference());
+        DiningPreference choice = state.diningPreference();
+        String key = choice.getEffect() == DiningPreference.Effect.PREFER ? choice.getFlavor()
+                : choice.getEffect().name() + ":" + choice.getFlavor();
+        return new ToolDependencies.Restaurants(state.getTrip().getDestination(), key);
     }
 
     /**
      * 当前用户请求内可复用的只读结果，不跨轮缓存余票等信息。
      */
     private final Map<Key,ToolResult.Read<?>> reads = new LinkedHashMap<>();
+
+    /**
+     * 旧门票可能已经被替换。其售罄回执曾影响改选决定，变化后不能只刷新最后一张票。
+     */
+    public boolean previousTicketChanged(TravelPolicy policy, TicketAvailability current) {
+        for (ToolResult.Read<?> read : reads.values()) {
+            if (!(read instanceof ToolResult.Tickets)) continue;
+            TicketAvailability saved = ((ToolResult.Tickets) read).getValue();
+            if (!saved.equals(current) && !saved.equals(policy.check(saved.getQuery()))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 只承认本轮按原产品、日期和人数查到的回执。会话上轮留下的余票不授予换票权限。
+     */
+    public TicketAvailability checkedTicket(Trip trip) {
+        for (ToolResult.Read<?> read : reads.values()) {
+            if (!(read instanceof ToolResult.Tickets)) continue;
+            TicketAvailability ticket = ((ToolResult.Tickets) read).getValue();
+            if (ticket.matches(trip)) return ticket;
+        }
+        return null;
+    }
+
+    public void discardTickets() {
+        reads.values().removeIf(read -> read instanceof ToolResult.Tickets);
+    }
 
     ToolResult.Read<?> lookup(Key key) { return key == null ? null : reads.get(key); }
 

@@ -36,6 +36,21 @@ mvn -Dtest=HangzhouLiveIT -Dtrip.live=true -Dsurefire.failIfNoSpecifiedTests=fal
 
 对照每轮的模型提案与 Java 执行步骤。重点看第 3 轮是否先试算首选，超支后再换档，第 7 轮是否查票，第 9～10 轮修改预算和住宿时是否保留日程，第 14 轮是否先查到无票再换票、试算和复查，第 16 和 18 轮审批时是否完全绕过模型。模型可以选择不同的免费景点和工具调用顺序。
 
+### 如何读单次请求耗时
+
+`HangzhouLiveIT` 逐轮核对结果，首个断言失败时停止，避免带着错误状态继续消耗真实模型额度。测试在临时数据库上自动启用 `trip.timing` 的 DEBUG 日志。普通运行可用 `--logging.level.trip.timing=DEBUG` 临时开启，仅记录操作和性能数据。测试专用的 `LIVE_CALL` 还会打印教学脚本的模型输出，勿在真实用户会话开启这种正文记录。
+
+- `model` 行用运行编号的随机部分和调用序号关联意图、规划和记忆，失败尝试也占用额度。每次实际重试单计，序号从 0 开始的 `retry` 表示本次尝试前的瞬时重试次数。
+- `queueMs` 是模型线程开始执行前的调度耗时，`firstTokenMs` 从进入网关到首个有效正文或工具分片。非流式响应只能观测完整回复。总耗时 `totalMs` 包括调度，不能与首段耗时相加。
+- `LIVE_CALL.ms` 记录单次网关交换，`LIVE_FAILURE` 记录失败。服务端未返回的用量显示为空，推理用量已计入输出。比较整轮以 `LIVE_RESULT.ms` 为准，覆盖模型、工具、存储和会话重新读取。
+- `runtime` 行单位为微秒，包含检查点写入、工具批次和提交等操作。票务查询 `ticketLookup` 在正式运行中包含 MCP 调用，属于工具执行的一部分。
+
+### 独立配置模型任务
+
+`TRIP_MODEL` 继续负责规划。意图和记忆默认使用同一模型，可分别设置 `TRIP_INTENT_MODEL` 和 `TRIP_MEMORY_MODEL`，仍共用原有网关及凭据。三类请求的可选输出上限分别为 `TRIP_INTENT_INITIAL_OUTPUT`、`TRIP_PLANNING_OUTPUT` 和 `TRIP_MEMORY_OUTPUT`，不可超过上下文窗口与本轮剩余额度。测试环境使用对应的 `TRIP_TEST_` 前缀。
+
+意图抽取默认上限取上下文和 context.intent-output 的较小值。低上限可能让长输出被截断并触发第二次请求，因此只在显式配置 TRIP_INTENT_INITIAL_OUTPUT 时缩短首次提取。格式错误或输出截断且允许纠错时恢复常规上限，所有请求都受整轮剩余额度限制。授权不足时直接澄清。记忆摘要保留按原文长度估算的动态限额。
+
 ## 杭州三天两晚
 
 | 轮次 | 用户动作 | 路由与观察点 |
@@ -84,17 +99,35 @@ mvn -Dtest=HangzhouLiveIT -Dtrip.live=true -Dsurefire.failIfNoSpecifiedTests=fal
 ```text
 prepare → intent → route ┬→ query / workflow / clarify → finish
                        └→ model ⇄ tools
-                             ↓
-                           finish
+                            ↓       ↓
+                            finish ←┘
 ```
 
 [TravelGraphDefinition](trip-application/src/main/java/trip/application/graph/TravelGraphDefinition.java) 约束执行顺序，[TravelGraphRunner](trip-application/src/main/java/trip/application/graph/TravelGraphRunner.java) 在节点边界保存本轮草稿。默认配置下，意图提取与验收缺项各最多补一次。AgentLoop 上限 12 轮、24 次工具请求，连续两批没有新结果时停止搜索。[ExecutionBudget](trip-application/src/main/java/trip/application/agent/ExecutionBudget.java) 记录同一条用户消息累计消耗的时间、模型请求次数、输入输出 Token 和各工具调用次数。
 
 意图识别、历史摘要和规划都经过 [ModelInvoker.invoke](trip-application/src/main/java/trip/application/agent/ModelInvoker.java)。它先申请本次请求额度，再向模型线程池提交任务。成功后优先记录服务端用量，缺少用量时按本地估算记录。只有瞬时错误且仍有时间时才重试，每次重试都会再次占用请求额度。
 
+[CompletionPolicy](trip-application/src/main/java/trip/application/agent/CompletionPolicy.java) 根据授权、额度和候选状态提供工具。模型可以并行请求独立查询，也可以分步获取信息。首次排程缺少景点、过夜试算缺少住宿候选时暂不提供试算工具。执行层仍逐项复核。模型请求只补充已经不在回执窗口里的候选和试算，检查点保留完整记录。
+
+[ResultValidator](trip-application/src/main/java/trip/application/agent/ResultValidator.java) 区分固定选择与开放探索。只有提案明确声明 `completion=VERIFY_SELECTION`，且行程版本、本轮余票、费用及其他必要条件都通过核验，工具节点才能直接交付成功。无票且没有可用替代授权时询问用户。初次规划、重排、比较、未声明目标和旧检查点都保留模型继续决策的机会。模型可用 `DONE` 请求结束，仍需程序验收。该声明不增加任何业务权限。
+
 检查点中的 resources 保存已消耗额度和停止原因。节点执行失败时，已消耗额度另存到同一检查点的用量记录。继续执行时恢复这些计数，暂停期间不计时。旧快照的估算次数、缓存命中次数和拒绝次数只在读取时忽略。每轮只输出一条执行摘要，运行时不再按模型单价限制调用。
 
 [ContextManager](trip-application/src/main/java/trip/application/agent/ContextManager.java) 负责上下文窗口，[HistoryConsolidator](trip-application/src/main/java/trip/application/memory/HistoryConsolidator.java) 处理旧消息。恢复时复用已保存的决定。尚未完成的只读批次可以重做，完整结果不重跑。主动断开 SSE 会取消当前回合。
+
+### 恢复时如何核对供给
+
+[RecoveryEvidence](trip-application/src/main/java/trip/application/graph/RecoveryEvidence.java) 对比原会话、草稿和当前模拟目录。若只有当前余票变化，且下一步仍由模型规划，先清除旧票务缓存、含旧回执的整批上下文及可见查票步骤，再从原执行额度中申请一次查票。其他候选和已消耗的额度保留。
+
+已生成的回复、待执行的动作或换票前的证据一旦失效，就不能只改余票字段后继续执行。此时拒绝提交，保留原会话，提示重新发送。未变化的检查点继续从原节点恢复。结构版本仍为 4，恢复旧草稿也会重新核对预算、报价和本轮偏好变更依据。
+
+## 教学观察
+
+网页顶部开启 **教学观察** 后，消息请求增加可选的 `observe: true`。浏览器在进度与回复之间接收 `observation` 事件。未提供该字段时沿用原有 SSE 序列，确认和取消仍使用独立审批接口。
+
+[TeachingObserver](trip-application/src/main/java/trip/application/graph/TeachingObserver.java) 订阅已保存节点，展示意图提案、授权模式、工具名、公开回执与停止原因。它不调用模型，不转发提示词、原始参数或推理文本。续跑只观察恢复之后的节点。FINISH 表示计算完成，收到 `done` 后才用前后两份会话视图比较字段。版本号指会话版本。
+
+可按[统一语言与课堂实验](../docs/ubiquitous-language.md)逐项验证。重点比较第 3 轮的预算降档、第 14 轮的候补换票、第 16 与 18 轮的人工审批。
 
 ## 领域模型与调用边界
 
@@ -132,7 +165,13 @@ prepare → intent → route ┬→ query / workflow / clarify → finish
 }
 ```
 
-[ChangeAuthorization](trip-application/src/main/java/trip/application/intent/ChangeAuthorization.java) 逐项比对新旧行程，检查本轮原文片段、授权范围和规范值。缺少依据、同一字段多次授权、KEEP 或 DENY 与请求冲突时，先要求模型修正，仍不合规则澄清。模型负责理解否定、相对日期与口语数字。Java 能检查原文和结构一致性，无法独立证明语义理解正确。报价申请只生成待确认报价，确认或取消必须由用户通过独立接口提交。
+[ChangeAuthorization](trip-application/src/main/java/trip/application/intent/ChangeAuthorization.java) 校验提案及证据，[WriteEvidence](trip-application/src/main/java/trip/application/intent/WriteEvidence.java) 从用户原文核对可独立判断的金额、明确数字、住宿档次和报价申请。格式错误可交给模型纠正，关键授权不明时直接请用户澄清。程序只支持有限的明确表达，不能证明任意自然语言的语义。例如，可单独发送“预算改为1000元”或“申请模拟报价”。实际确认和取消仍通过独立审批接口。
+
+[AdjustmentScope](trip-application/src/main/java/trip/application/intent/AdjustmentScope.java) 从原消息与已核实的条件推导备选范围。换票需要原项目确实无票，替代项与用户点名的目标完全一致且来自查询。住宿降档要有超支的基准试算。未能识别单一备选时不扩大授权。模型不能把有条件的替换当作直接修改。[TripChangePolicy](trip-domain/src/main/java/trip/domain/planning/TripChangePolicy.java) 管理首选、备选和触发条件。模型若将条件目标填成直接修改，校验通过后也只能按备选执行。原票回执必须来自本轮。检查点仍使用版本 4，条件换票会在完成节点保留核验所需的草稿，缺少关键证据的旧草稿拒绝提交。
+
+口味按本轮明确条件、指定主体及其有效口味事实选择。多人偏好冲突时要求澄清。临时要求不会写入长期记忆，后续摘要也跳过这类消息。[DiningPreference](trip-domain/src/main/java/trip/domain/dining/DiningPreference.java) 区分优先、只选和排除。优先允许保留其他候选，后两者会过滤通用列表，不合条件时不会擅自放宽。
+
+历史订单可反序列化供读取。审批产生的当次决定只在内存中绑定原报价，不能由历史订单重建出写权限。仓储更新仍需匹配待审批状态、报价编号、会话和版本。新增测试见 [ProposalBoundaryTest](trip-start/src/test/java/trip/ProposalBoundaryTest.java)、[ToolScopeTest](trip-start/src/test/java/trip/ToolScopeTest.java) 和 [SupplyRecoveryTest](trip-start/src/test/java/trip/SupplyRecoveryTest.java)。
 
 纯查询由路由写入历史标记。需要回顾偏好时，queries 中的 PREFERENCES 会触发待处理历史的提取。旧消息缺少标记时按待处理消息读取。本次领域重构保留了检查点结构版本。如果更早的草稿因结构版本不兼容而无法恢复，请放弃该草稿并重新发送这一轮。已完成的对话可继续使用。
 

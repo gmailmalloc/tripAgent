@@ -1,6 +1,7 @@
 package trip.client.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Value;
 import trip.BizException;
 
@@ -30,6 +31,12 @@ public class SessionRequest {
      * 继续或放弃某次执行时使用的任务编号，由服务端核对所属会话和版本。
      */
     private String runId;
+
+    /**
+     * 仅 true 订阅本轮教学事件，未传时沿用原有事件序列。
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean observe;
 
     /**
      * 写操作前拒绝缺少版本号的请求，避免绕过并发校验。

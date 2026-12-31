@@ -1,10 +1,13 @@
 package trip.application.service;
 
+import trip.application.agent.RunTimer;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import trip.BizException;
 import trip.application.executor.TripChatExecutor;
 import trip.application.graph.GraphRun;
+import trip.application.graph.TeachingObserver;
+import trip.client.dto.TeachingEvent;
 import trip.application.port.RunRegistry.Recovery;
 import trip.application.port.RunRegistry;
 import trip.application.port.SessionGateway;
@@ -18,6 +21,7 @@ import trip.domain.booking.BookingQuote;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /**
  * 不跨模型调用持有数据库事务。保存完整回合时由网关按原会话版本做乐观并发检查。
@@ -149,10 +153,18 @@ public class TripSessionService implements SessionService {
          * 调用方收到 {@link PendingCommit} 后，在连接仍有效时提交。
          */
         public PendingCommit execute(BiConsumer<String, String> emit) throws Exception {
+            return execute(emit, null);
+        }
+
+        /**
+         * 可选的教学订阅只对当前请求生效。会话仍在 HTTP 线程发送完事件后提交。
+         */
+        public PendingCommit execute(BiConsumer<String, String> emit, Consumer<TeachingEvent> observer) throws Exception {
             try {
                 current(session.getId(), session.getVersion());
                 checkCancellation();
-                AgentResult result = chatExecutor.handleRun(run, session.getSnapshot(), text,
+                GraphRun observed = TeachingObserver.attach(run, observer);
+                AgentResult result = chatExecutor.handleRun(observed, session.getSnapshot(), text,
                         event -> emit.accept(event.getType().getCode(), event.getText()));
                 checkCancellation();
                 runs.mark(run, "READY");
@@ -189,7 +201,7 @@ public class TripSessionService implements SessionService {
          */
         private synchronized SessionView commit(AgentResult result) throws SQLException {
             requireReadyToCommit();
-            try {
+            try (RunTimer timer = new RunTimer(run.getId(), "commit")) {
                 ChatSession saved = save(session, text, started, result);
                 runs.complete(run);
                 return SessionView.of(saved);

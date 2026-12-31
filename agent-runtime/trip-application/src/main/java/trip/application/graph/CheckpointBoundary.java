@@ -1,5 +1,6 @@
 package trip.application.graph;
 
+import trip.application.agent.RunTimer;
 import lombok.Value;
 import org.bsc.langgraph4j.RunnableConfig;
 import org.bsc.langgraph4j.action.InterruptionMetadata;
@@ -33,7 +34,10 @@ class CheckpointBoundary implements BaseCheckpointSaver {
         synchronized (run.getStopped()) {
             if (run.getStopped().get() || owner.isInterrupted() || Thread.currentThread().isInterrupted())
                 throw new InterruptedException();
-            RunnableConfig next=run.getSaver().put(config,checkpoint);
+            RunnableConfig next;
+            try (RunTimer timer = new RunTimer(run.getId(), "checkpoint." + checkpoint.nodeId())) {
+                next = run.getSaver().put(config, checkpoint);
+            }
             run.getObserver().saved(checkpoint.nodeId(),new TravelState(checkpoint.state()));
             return next;
         }

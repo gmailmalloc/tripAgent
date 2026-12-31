@@ -24,11 +24,15 @@ import trip.application.port.ModelOptions;
 import trip.application.routing.ExecutionDecision;
 import trip.application.routing.ExecutionRouter;
 import trip.application.workflow.WorkflowExecutor;
+import trip.client.api.ToolContract;
 import trip.client.dto.*;
 import trip.domain.planning.TravelPolicy;
+import trip.domain.trip.Trip;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
@@ -104,6 +108,7 @@ public class TravelGraphRunner {
         if (run.isResume()) {
             Checkpoint checkpoint = run.getCheckpoint();
             frame = restoreFrame(run, checkpoint, text);
+            RecoveryEvidence.verifyAuthorization(frame, input, policy);
             emit.accept(AgentEvent.progress("正在恢复上次中断的行程任务…"));
             if (frame.result != null) return restoredResult(frame);
             graphInput = GraphInput.resume(checkpoint);
@@ -151,8 +156,11 @@ public class TravelGraphRunner {
      * 执行图已完成但会话尚未提交时复用原结果，仍需重新检查报价有效期。
      */
     private AgentResult restoredResult(TurnFrame frame) {
+        AgentResult result = checkedResult(frame.result);
+        Trip trip = result.getSnapshot().getState().restoreTrip();
+        RecoveryEvidence.verifyCompleted(trip, policy);
         logSummary(frame.runId, "RESTORED", frame.resources);
-        return checkedResult(frame.result);
+        return result;
     }
 
     /**
@@ -212,7 +220,7 @@ public class TravelGraphRunner {
      */
     private void logSummary(String runId, String status, Image usage) {
         if (usage == null) return;
-        String id = runId.substring(runId.lastIndexOf(':') + 1);
+        String id = RunTimer.turnId(runId);
         LOG.info("trip run={} status={} stop={} ms={} requests={} tokens={} tools={}",
                 id, status, usage.getStop(), usage.getElapsedMillis(), usage.getRequests(),
                 usage.getInputTokens() + usage.getOutputTokens(),
@@ -261,15 +269,25 @@ public class TravelGraphRunner {
         private ContextManager memory;
 
         /**
+         * 只在恢复后进入下一次规划前补查，正常运行和未变化的快照不会重复查票。
+         */
+        private boolean refreshTicket;
+
+        /**
          * 从已提交的会话快照建立工作副本。已有草稿时，再覆盖本轮尚未提交的变化和上下文窗口。
          */
         Nodes(TurnFrame frame, AgentSnapshot original, Consumer<AgentEvent> emit) throws InterruptedException {
             this.frame=frame;
             this.emit=emit;
-            context = new AgentContext(policy, original, emit, budgets.create(frame.resources));
+            context = new AgentContext(policy, original, emit, budgets.create(frame.resources, frame.runId), frame.text);
             if (frame.draft!=null) {
                 context.restore(frame.draft);
                 memory = contexts.create(context, frame.text, frame.model, frame.memory);
+                refreshTicket = RecoveryEvidence.requiresTicketRefresh(context, frame);
+                if (refreshTicket) {
+                    context.invalidateTicket();
+                    memory.discardTicketMessages();
+                }
             }
         }
 
@@ -281,7 +299,7 @@ public class TravelGraphRunner {
                 if (stage != Stage.FINISH) context.getResources().getRemainingMillis();
                 return node.execute();
             } catch (BizException failure) {
-                if (!canDeliverPartialResult(failure)) throw failure;
+                if (refreshTicket || !canDeliverPartialResult(failure)) throw failure;
                 /*
                  * 限额耗尽时仅交付已执行的结果，不能把未完成的工具批次伪装成成功。
                  */
@@ -366,7 +384,8 @@ public class TravelGraphRunner {
             try {
                 intent = resolveIntent();
             } catch (BizException error) {
-                if (frame.intentAttempts < properties.getIntentAttempts() || error.getStatus() >= 500)
+                if (error.getKind() != BizException.Kind.CLARIFICATION
+                        && (frame.intentAttempts < properties.getIntentAttempts() || error.getStatus() >= 500))
                     return intentError(error);
                 frame.clarification = clarification(error);
                 intent = frame.clarification;
@@ -421,6 +440,7 @@ public class TravelGraphRunner {
          * 待执行动作先进入快照，因此中断后可以继续执行已决定的工具调用。
          */
         Update model() throws Exception {
+            if (refreshTicket) refreshAvailability();
             Decision step=loop.decide(context,memory,frame.decisions,frame.callIds.size(),emit);
             frame.decisions++;
             frame.action=step.getAction();
@@ -430,12 +450,28 @@ public class TravelGraphRunner {
         }
 
         /**
-         * 执行上一节点发出的工具请求，记录回执后清空待办动作，再让模型根据结果决定下一步。
+         * 补查复用模型工具的授权、执行额度、去重和回执通道。额度不够时不会回退到失效数据。
+         */
+        private void refreshAvailability() throws InterruptedException {
+            context.progress("余票发生变化，正在重新查票…");
+            ActionData.Call call = new ActionData.Call("refresh-" + UUID.randomUUID(),
+                    ToolContract.CHECK_TICKETS, "{}");
+            loop.execute(context, memory, new ActionData(null, Collections.singletonList(call)), frame.callIds);
+            if (context.getTicket() == null || !policy.check(context.getTicket().getQuery()).equals(context.getTicket()))
+                throw new BizException(409, "余票未能重新核实，请重新查票。");
+            refreshTicket = false;
+        }
+
+        /**
+         * 执行上一节点发出的工具请求，清空待办动作并核验目标，仍有决策空间时返回模型。
          */
         Update tools() throws Exception {
-            loop.execute(context, memory, frame.action, frame.callIds);
+            try (RunTimer timer = new RunTimer(frame.runId, "tools")) {
+                loop.execute(context, memory, frame.action, frame.callIds);
+            }
             frame.action = null;
-            return advance(Stage.MODEL);
+            frame.reply = loop.finishIfReady(context, emit).orElse(null);
+            return advance(frame.reply == null ? Stage.MODEL : Stage.FINISH);
         }
 
         /**
@@ -461,12 +497,13 @@ public class TravelGraphRunner {
         }
 
         /**
-         * 将工作副本和完整问答冻结为本轮结果。保留结果与额度，移除不再需要的中间草稿。
+         * 将工作副本和完整问答冻结为本轮结果。保留结果与额度，只有条件换票保留用于恢复核验的回执。
          */
         Update finish() throws Exception {
             frame.result=context.finish(frame.text,frame.reply);
             frame.resources = context.getResources().getImage();
-            frame.draft=null;
+            if (context.getAdjustments() == null || context.getAdjustments().getAlternativeTicket() == null)
+                frame.draft = null;
             frame.memory=null;
             return new Update(frame, Stage.DONE);
         }

@@ -162,7 +162,7 @@ public class TripController implements SessionQueries<Health, SessionList, Recov
         try {
             SessionRequest body = payload(request);
             MessageTurn turn = sessions.prepareMessage(id, body.requiredVersion(), body.getText(), body.getRunId());
-            stream(response, turn);
+            stream(response, turn, Boolean.TRUE.equals(body.getObserve()));
         } finally {
             busy.remove(id);
         }
@@ -223,9 +223,9 @@ public class TripController implements SessionQueries<Health, SessionList, Recov
     /**
      * HTTP 线程独占连接和提交权。等待模型时发送 SSE 注释，写失败即中断计算并放弃未保存的回合。
      */
-    private void stream(HttpServletResponse http, TripSessionService.MessageTurn turn) throws IOException {
+    private void stream(HttpServletResponse http, TripSessionService.MessageTurn turn, boolean observe) throws IOException {
         http.setContentType("text/event-stream;charset=UTF-8");
-        TurnStream stream = new TurnStream(turn);
+        TurnStream stream = new TurnStream(turn, observe);
         Future<PendingCommit> computation = workers.submit(stream::execute);
         try {
             stream.writeResponse(http.getOutputStream(), computation);
@@ -256,7 +256,10 @@ public class TripController implements SessionQueries<Health, SessionList, Recov
          */
         private final StreamEvent end = new StreamEvent("end", null);
 
-        private TurnStream(TripSessionService.MessageTurn turn) {
+        private final boolean observe;
+
+        private TurnStream(TripSessionService.MessageTurn turn, boolean observe) {
+            this.observe = observe;
             this.turn = turn;
         }
 
@@ -265,7 +268,8 @@ public class TripController implements SessionQueries<Health, SessionList, Recov
          */
         private PendingCommit execute() throws Exception {
             try {
-                return turn.execute((type, text) -> events.add(new StreamEvent(type, text)));
+                return turn.execute((type, text) -> events.add(new StreamEvent(type, text)),
+                        observe ? event -> events.add(new StreamEvent("observation", null, event)) : null);
             } finally {
                 events.add(end);
             }

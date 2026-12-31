@@ -1,5 +1,6 @@
 package trip.application.tool;
 
+import trip.application.agent.RunTimer;
 import dev.langchain4j.agent.tool.Tool;
 import lombok.Value;
 import trip.BizException;
@@ -7,6 +8,7 @@ import trip.application.agent.AgentContext;
 import trip.application.intent.IntentProposal;
 import trip.client.api.ToolContract;
 import trip.domain.dining.Restaurant;
+import trip.domain.dining.DiningPreference;
 import trip.domain.gateway.TravelGateway;
 import trip.domain.hotel.HotelOffer;
 import trip.domain.hotel.HotelTier;
@@ -17,7 +19,7 @@ import trip.domain.trip.*;
 
 import java.util.List;
 
-import static trip.application.intent.IntentProposal.Adjust.*;
+import static trip.application.intent.IntentProposal.Adjust.SCHEDULE;
 
 /**
  * 读操作可并发。只有试算工具能替换当前候选，交易不属于模型工具。
@@ -54,7 +56,10 @@ public final class TripTools {
         Trip trip = context.getTrip();
         if (trip.getTicketName() == null || trip.getDate() == null || trip.getQty() == null)
             throw new BizException("查票需要门票名称、日期和人数。");
-        TicketAvailability ticket = suppliers.tickets(TicketQuery.from(trip));
+        TicketAvailability ticket;
+        try (RunTimer timer = new RunTimer(context.getResources().getTurnId(), "ticketLookup")) {
+            ticket = suppliers.tickets(TicketQuery.from(trip));
+        }
         validateTicket(trip, ticket);
         return ticket;
     }
@@ -101,7 +106,8 @@ public final class TripTools {
     @Tool(name=ToolContract.FIND_RESTAURANTS, description="按会话偏好推荐当地特色饭店和招牌菜。独立推荐，不排入日程、不计费。")
     @Step(value="推荐特色饭店", batch=true)
     public RestaurantOptions restaurants() {
-        return new RestaurantOptions(List.copyOf(suppliers.restaurants(city(), context.diningPreference())));
+        DiningPreference choice = context.diningPreference();
+        return new RestaurantOptions(choice.select(suppliers.restaurants(city(), choice.searchFlavor())));
     }
 
     /**
@@ -125,31 +131,31 @@ public final class TripTools {
      * 先检查行程能否编辑，再校验替换门票、编排日程和选择住宿的依据。
      * 通过后调用领域服务试算并更新当前方案。即使超预算也返回实际差额，供模型决定下一步。
      */
-    @Tool(name=ToolContract.EVALUATE_ITINERARY, description="提交每日景点与酒店档次，Java 计算房票费用。超预算后可按授权只更换酒店档次。")
+    @Tool(name=ToolContract.EVALUATE_ITINERARY, description="过夜须先查酒店，编排日程或换票须先查景点。单独试算房票费用；超预算后才可按授权改档。")
     @Step("试算房票预算")
     public TripEvaluation evaluateItinerary(EvaluateItineraryRequest request) {
         context.requireEditable();
         Trip original = context.getTrip();
         IntentProposal intent = context.getExecution().getIntent().getRequest();
-        Trip candidate = replaceTicket(original, request.getAlternative(), intent);
+        Trip candidate = replaceTicket(original, request.getAlternative());
         candidate = applySchedule(candidate, request.getSchedule(), intent);
         validateSchedule(original, candidate);
 
         HotelTier tier = request.getHotelTier();
-        if (candidate.getNights() > 0) validateHotel(tier, intent);
+        if (candidate.getNights() > 0) validateHotel(tier);
         return context.evaluate(candidate, tier);
     }
 
     /**
      * 同时满足已查无票和用户授权时，允许从已查到的收费景点中选择替代项。
      */
-    private Trip replaceTicket(Trip original, String alternative, IntentProposal intent) {
+    private Trip replaceTicket(Trip original, String alternative) {
         if (alternative == null) return original;
-        if (!intent.getAlternatives().contains(TICKET) || context.getTicket() == null || context.getTicket().isAvailable())
-            throw new BizException("只有确认无票并获得授权后才能换景点。");
+        Trip revised = context.getAdjustments().replaceTicket(original, alternative,
+                context.getGuard().checkedTicket(original));
         if (!context.getSearch().hasAttraction(alternative, true))
             throw new BizException("替代项必须来自已查到的收费景点。");
-        return original.update(new TripChanges(null, null, null, null, null, alternative, null));
+        return revised;
     }
 
     /**
@@ -174,23 +180,9 @@ public final class TripTools {
     /**
      * 先检查酒店是否在候选中，再以用户指定或当前档次为基准检查改档授权。
      */
-    private void validateHotel(HotelTier tier, IntentProposal intent) {
+    private void validateHotel(HotelTier tier) {
         if (!context.getSearch().hasHotel(tier)) throw new BizException("请先查酒店并选择查询到的档次。");
-        HotelTier preferred = intent.getHotelTier();
-        if (preferred == null && context.getPlan() != null) preferred = context.getPlan().getHotelTier();
-        if (preferred != null && tier != preferred && !intent.getAlternatives().contains(HOTEL_TIER))
-            throw new BizException("未授权变更酒店档次。");
-        validateFirstChoice(tier, intent);
-    }
-
-    /**
-     * 允许备选时仍需先试算指定档次。新建行程且首选已满足预算时保留首选。
-     */
-    private void validateFirstChoice(HotelTier tier, IntentProposal intent) {
-        HotelTier firstChoice = intent.getHotelTier();
-        if (firstChoice == null || tier == firstChoice) return;
-        if (!context.getSearch().tried(firstChoice)) throw new BizException("请先试算用户指定的酒店档次。");
-        if (intent.getType() == IntentProposal.Type.CREATE_TRIP && context.getPlan() != null && context.getPlan().isFeasible())
-            throw new BizException("首选方案已满足预算，请保留指定档次。");
+        String rejection = context.getAdjustments().hotelRejection(context.getTrip(), tier);
+        if (rejection != null) throw new BizException(rejection);
     }
 }

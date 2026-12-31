@@ -37,6 +37,16 @@ public final class PlanSearch {
     public void hotels(List<HotelOffer> values) { hotels = List.copyOf(values); }
     public void attractions(List<Attraction> values) { attractions = List.copyOf(values); }
 
+    /**
+     * 初排需要已查询的景点，已有行程只改住宿时可沿用日程。过夜行程必须有酒店候选。
+     * 这里只回答是否存在可行的试算动作，具体改动仍在工具执行时逐项校验。
+     */
+    boolean readyForEvaluation(Trip trip) {
+        boolean scheduleReady = !trip.getSchedule().isEmpty() || !attractions.isEmpty();
+        boolean lodgingReady = trip.getNights() == 0 || !hotels.isEmpty();
+        return scheduleReady && lodgingReady;
+    }
+
     public boolean hasHotel(HotelTier tier) { return hotels.stream().anyMatch(h -> h.getHotelTier() == tier); }
 
     public boolean hasAttraction(String name, boolean paid) {

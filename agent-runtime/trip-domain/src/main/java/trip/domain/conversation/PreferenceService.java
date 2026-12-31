@@ -16,12 +16,13 @@ final class PreferenceService {
      * 只有事实确实变化时才推进整份快照的版本，任一校验失败都不会改写原快照。
      */
     static MemorySnapshot apply(MemorySnapshot base, MemoryPatch patch,
-                                       Map<Integer,String> sources, boolean historical) {
+                                Map<Integer,String> sources, boolean historical) {
         List<MemoryFact> facts = new ArrayList<>(base.getFacts());
         for (MemoryOperation op : patch.getOperations()) {
             int source = evidenceSource(op, sources);
             validateOperation(op);
-            applyOperation(facts, op, source, historical);
+            String text = sources.get(source);
+            applyOperation(facts, PreferenceEvidence.resolveSpeaker(op, text), source, text, historical);
         }
         return facts.equals(base.getFacts()) ? base : new MemorySnapshot(base.getVersion() + 1, facts);
     }
@@ -52,7 +53,7 @@ final class PreferenceService {
     /**
      * 先定位已有事实，再处理迟到的历史提取和重复新增。更新或撤回必须命中有效版本。
      */
-    private static void applyOperation(List<MemoryFact> facts, MemoryOperation op, int source, boolean historical) {
+    private static void applyOperation(List<MemoryFact> facts, MemoryOperation op, int source, String text, boolean historical) {
         boolean add = op.getOp() == MemoryOperation.Action.ADD;
         int index = indexOfFact(facts, op, add);
         MemoryFact prior = index < 0 ? null : facts.get(index);
@@ -61,6 +62,10 @@ final class PreferenceService {
          */
         if (prior != null && historical && source <= prior.getSource()) return;
         if (!add && prior == null) throw new BizException("偏好不存在或版本已变更。");
+        if (!PreferenceEvidence.supports(op, prior, facts, text)) {
+            if (historical) return;
+            throw BizException.clarification("未核实偏好的主体或内容，请单独说明谁的哪一项偏好需要变更。");
+        }
         MemoryFact next = prior == null ? MemoryFact.create(op, source) : prior.revise(op, source);
         if (index < 0) facts.add(next);
         else facts.set(index, next);

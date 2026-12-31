@@ -97,6 +97,27 @@ class ChatCompletionsTest {
         assertFalse(request.get().contains("fake-test-key"));
     }
 
+    /**
+     * 工具调用没有正文。第一段有效工具数据也必须计时，推理用量属于输出的一部分。
+     */
+    @Test
+    void recordsOptionalUsageAndFirstToolResponse() throws Exception {
+        String stream = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
+                + chunk(obj("tool_calls", array(obj("index", 0, "id", "t", "function",
+                        obj("name", "check_tickets", "arguments", "{}")))), "tool_calls")
+                + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":60,"
+                + "\"completion_tokens_details\":{\"reasoning_tokens\":40}}}\n\n"
+                + "data: [DONE]\n\n";
+        ChatRequest intent = ChatRequest.builder().modelName("compact")
+                .messages(UserMessage.from("查票")).build();
+        Response reply = model(200, "text/event-stream", stream).exchange(intent, ignored -> {}, 10000);
+        assertEquals("compact", object(request.get()).get("model"));
+        assertNotNull(reply.getFirstTokenMillis());
+        assertTrue(reply.getFirstTokenMillis() >= 0);
+        assertEquals(40, reply.getUsage().getReasoningTokens().intValue());
+        assertEquals(60, reply.getUsage().getOutputTokens());
+    }
+
     @Test
     void preservesCompleteToolCallsWithoutStreamIndexes() throws Exception {
         ChatCompletions model = model(200, "application/json", "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"tool_calls\":[\n" +

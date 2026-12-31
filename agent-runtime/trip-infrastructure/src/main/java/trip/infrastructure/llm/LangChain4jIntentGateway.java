@@ -51,11 +51,11 @@ public class LangChain4jIntentGateway implements IntentModelGateway {
      * 先检查请求窗口，再通过 {@link ModelInvoker#invoke} 提取意图。拒绝工具请求，只把可解析的提案交给应用层校验。
      */
     @Override
-    public IntentProposal recognize(String instructions, String input, ExecutionBudget resources) throws Exception {
-        ChatRequest request = intentRequest(instructions, input);
+    public IntentProposal recognize(String instructions, String input, boolean correction, ExecutionBudget resources) throws Exception {
+        ChatRequest request = intentRequest(instructions, input, correction);
         if (budget.estimateRequest(request, settings) > budget.getInputLimit())
             throw new BizException(413, "意图输入超过上下文预算，请分次说明。", BizException.Kind.INPUT_LIMIT);
-        AiMessage response = modelInvoker.invoke(request, resources);
+        AiMessage response = modelInvoker.invoke(request, resources, ModelInvoker.Stage.INTENT);
         if (response.hasToolExecutionRequests() || response.text() == null)
             throw new BizException("仅返回意图 JSON，不能执行工具。");
         return decode(response.text(), input);
@@ -64,10 +64,15 @@ public class LangChain4jIntentGateway implements IntentModelGateway {
     /**
      * 仅附带系统指令和结构化输入，输出额度取意图阶段与模型窗口两者的较小值。
      */
-    private ChatRequest intentRequest(String instructions, String input) {
-        Builder builder = ChatRequest.builder().modelName(options.getModel())
+    private ChatRequest intentRequest(String instructions, String input, boolean correction) {
+        /*
+         * 只有显式配置时才缩短首次抽取。纠错回到意图和上下文上限，仍受整轮剩余额度限制。
+         */
+        int limit = Math.min(settings.getIntentOutput(), budget.getOutput());
+        if (!correction) limit = options.limit(options.getIntentInitialOutput(), limit);
+        Builder builder = ChatRequest.builder().modelName(options.getIntentModel())
                 .messages(SystemMessage.from(instructions), UserMessage.from(input))
-                .maxOutputTokens(Math.min(settings.getIntentOutput(), budget.getOutput()));
+                .maxOutputTokens(limit);
         if (isJsonMode()) builder.responseFormat(ResponseFormat.JSON);
         return builder.build();
     }

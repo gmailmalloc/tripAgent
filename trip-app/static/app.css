@@ -220,3 +220,26 @@ dialog form{margin-top:25px;display:flex;justify-content:flex-end;gap:8px}
 .execution li b{font-weight:600;color:#33584f}
 .execution li p{margin:2px 0 0}
 #progress{min-width:0;overflow-wrap:anywhere;line-height:1.5}
+
+/*
+ * 教学观察卡与常规执行记录分开。窄屏下保留来源、业务回执和状态对照。
+ */
+#teach{flex:none;gap:7px;padding:6px 10px;color:var(--sub);border:1px solid var(--line);border-radius:9px;font-size:13px}
+#teach>span{width:22px;height:13px;background:#cad6d1;border-radius:9px;display:flex;align-items:center;padding:2px}
+#teach>span:after{content:"";height:9px;width:9px;border-radius:50%;background:white}
+#teach[aria-pressed=true]{background:var(--soft);color:var(--deep);border-color:#b6d7c8}
+#teach[aria-pressed=true]>span{background:var(--green);justify-content:flex-end}
+#teaching-note{background:#f1f8f4;border-bottom:1px solid #dcece3;color:var(--deep);font-size:12px;padding:8px var(--gap);text-align:center}
+.study{margin-top:13px;border:1px solid #d7e6df;border-radius:13px;overflow:hidden;line-height:1.6;font-size:13px}
+.study summary{color:var(--deep);cursor:pointer;background:#f1f8f4;padding:10px 14px}
+.study summary span{float:right;font-size:12px;font-variant-numeric:tabular-nums}
+.study ol{padding:4px 15px;margin:0;list-style:none;max-height:334px;overflow:auto;scrollbar-width:thin}
+.study li{display:flex;gap:12px;padding:10px 0;color:var(--sub);align-items:flex-start}
+.study li+li{border-top:1px solid #ecf0ef}
+.study li>span{flex:none;font-size:12px;line-height:20px;border-radius:5px;padding:0 7px;background:var(--soft);color:var(--deep)}
+.study .by-model>span{color:#345e9a;background:#eaf0fc}
+.study li b,.study-diff b{font-weight:600;color:var(--ink)}
+.study-diff:not(:empty){border-top:1px solid var(--line);background:#fafcfb;padding:11px 15px;display:grid;gap:5px;color:var(--sub)}
+.study-change{display:grid;grid-template-columns:4.5em 1fr 1em 1fr;gap:6px;font-variant-numeric:tabular-nums}
+.study-change b{color:var(--deep)}
+@media(max-width:580px){main>.bar{gap:7px;padding:0 14px}#teach{font-size:12px;padding:5px 7px}#saved{gap:0}.study summary{padding:9px}.study summary span{float:none;display:block;margin-left:14px}.study ol{padding:0 10px}.study li{gap:8px}}

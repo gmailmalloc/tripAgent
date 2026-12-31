@@ -11,5 +11,5 @@ public interface IntentModelGateway {
     /**
      * 使用本轮共享额度完成一次提取，后续授权校验和路由由应用层执行。
      */
-    IntentProposal recognize(String instructions, String input, ExecutionBudget run) throws Exception;
+    IntentProposal recognize(String instructions, String input, boolean correction, ExecutionBudget run) throws Exception;
 }

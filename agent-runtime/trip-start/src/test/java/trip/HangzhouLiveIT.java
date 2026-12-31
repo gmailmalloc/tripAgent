@@ -4,7 +4,6 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.SpringApplication;
@@ -24,7 +23,6 @@ import trip.domain.trip.Trip;
 import trip.infrastructure.llm.ChatCompletions;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -52,13 +50,15 @@ class HangzhouLiveIT {
             }
         }));
         try (ConfigurableApplicationContext ctx = app.run("--spring.profiles.active=online",
-                "--server.port=0", "--trip.home="+System.getProperty("trip.live.home",Main.runtimeHome().toString()),
+                "--server.port=0", "--logging.level.trip.timing=DEBUG", "--trip.home="+System.getProperty("trip.live.home",Main.runtimeHome().toString()),
                 "--trip.database="+dir.resolve("live.db"), "--logging.level.root=ERROR")) {
             TripSessionService svc = ctx.getBean(TripSessionService.class);
             ChatSession session = svc.create();
             List<HangzhouRecording.Turn> turns = HangzhouRecording.turns();
             assertEquals(18,turns.size());
-            List<Executable> checks = new ArrayList<>();
+            /*
+             * 每轮独立验证，发现偏差立即停止，防止带着错误状态继续消耗真实模型额度。
+             */
             for (HangzhouRecording.Turn input : turns) {
                 int count = requests.get();
                 AgentSnapshot before = session.getSnapshot();
@@ -69,11 +69,7 @@ class HangzhouLiveIT {
                     svc.prepareMessage(session.getId(),session.getVersion(),input.getText())
                             .execute((type,text) -> {}).commit();
                 } else {
-                    if (session.getSnapshot().getPending()==null) {
-                        int n = turn;
-                        checks.add(() -> fail("T" + n + " 缺少待确认报价"));
-                        continue;
-                    }
+                    assertNotNull(session.getSnapshot().getPending(), "T" + turn + " 缺少待确认报价");
                     svc.decide(session.getId(),session.getVersion(),session.getSnapshot().getPending().getQuoteId(),input.getApproved());
                 }
                 session=svc.get(session.getId());
@@ -81,15 +77,14 @@ class HangzhouLiveIT {
                 AgentSnapshot snap = session.getSnapshot();
                 int n = turn;
                 int calls = requests.get() - count;
-                checks.add(() -> assertAll("T"+n, () -> checkTurn(n,input,reply,before,snap,calls)));
                 AgentSnapshot.State state = snap.getState();
                 System.out.println("LIVE_RESULT "+Json.stringify(obj("n",turn,"expected",input.getRoute(),
                         "reply",reply.getContent(),"steps",reply.getSteps(),"trip",state.getTrip(),"plan",state.getPlan(),
                         "facts",state.getSummary().getMemory().getFacts(),"ticket",state.getTicket(),
                         "restaurants",state.getRestaurants(),"pending",snap.getPending(),"order",state.getOrder(),
                         "ms",(System.nanoTime()-start)/1000000)));
+                assertAll("T" + n, () -> checkTurn(n, input, reply, before, snap, calls));
             }
-            assertAll("杭州三天两晚", checks);
             assertEquals(18,session.getVersion());
         }
     }
@@ -204,9 +199,21 @@ class HangzhouLiveIT {
         }
         @Override public Response exchange(ChatRequest request, Consumer<AgentEvent> emit, long timeout) throws Exception {
             requests.incrementAndGet();
-            Response r=model.exchange(request,emit,timeout);
+            long start = System.nanoTime();
+            Response r;
+            try {
+                r = model.exchange(request, emit, timeout);
+            } catch (Exception failure) {
+                System.out.println("LIVE_FAILURE " + Json.stringify(obj("n", turn, "model", request.modelName(),
+                        "ms", java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+                        "kind", failure instanceof BizException ? ((BizException) failure).getKind()
+                                : failure.getClass().getSimpleName())));
+                throw failure;
+            }
+            long millis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             AiMessage msg=r.getMessage();
             System.out.println("LIVE_CALL "+Json.stringify(obj("n",turn,"model",request.modelName(),
+                    "ms",millis,"first_token_ms",r.getFirstTokenMillis(),"max_tokens",request.maxOutputTokens(),
                     "tools",request.toolSpecifications()==null ? List.of() : request.toolSpecifications().stream().map(t->t.name()).toList(),
                     "text",msg.text(),"calls",ActionData.from(msg).getCalls(),"usage",r.getUsage())));
             return r;

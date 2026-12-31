@@ -28,10 +28,28 @@ public class IntentValidator {
         validateScope(request, base);
         validateDiningPreference(request, state);
         Trip candidate = base.update(request.getChanges());
-        ChangeAuthorization.check(base, candidate, state.getPlan() == null ? null : state.getPlan().getHotelTier(),
-                request, text);
+        if (!ChangeAuthorization.check(base, candidate, state.getPolicy(), request, text)) {
+            return new ValidatedIntent(null, candidate, memory, "未能核实人数、天数或游览日，请用明确的数字和单位确认。");
+        }
+        IntentProposal authorized = AdjustmentScope.normalizeTicket(request, base, text);
+        if (authorized != request) {
+            request = authorized;
+            candidate = base.update(request.getChanges());
+        }
         MemorySnapshot updated = applyPreferences(request, state, memory, text);
+        if (requiresRecommendation(request)) {
+            String selected = DiningSelection.resolve(text, state.getPolicy().getDiningOptions(),
+                    updated, request.getDiningPreference()).getFlavor();
+            if (request.getType() == RECOMMEND_FOOD && state.getSummary().declaresTasteChange(text, selected))
+                throw new BizException("原文只陈述了已登记主体的新口味。请核对 UPDATE_PREFERENCE、原事实编号和版本。");
+            request = request.withDiningPreference(selected);
+        }
         return new ValidatedIntent(request, candidate, updated, null);
+    }
+
+    private boolean requiresRecommendation(IntentProposal request) {
+        return request.getType() == RECOMMEND_FOOD || (canEditTrip(request.getType())
+                && request.getQueries().contains(IntentProposal.Field.RESTAURANTS));
     }
 
     private boolean canEditTrip(IntentProposal.Type type) {

@@ -2,7 +2,13 @@ package trip;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import java.util.stream.Collectors;
+import static trip.client.api.ToolContract.*;
 import org.junit.jupiter.api.Test;
+import trip.application.agent.ContextBudgetManager;
 import trip.client.dto.*;
 import trip.domain.hotel.HotelTier;
 
@@ -22,6 +28,75 @@ class PlanningLoopTest {
     private static AiMessage call(String id,String tool,String args) {
         return AiMessage.from(ToolExecutionRequest.builder().id(id).name(tool).arguments(args).build());
     }
+    /**
+     * 酒店和景点的查询顺序由模型选择。菜单只提供有机会执行成功的工具。
+     */
+    @Test
+    void toolsFollowReadinessInEitherReadOrder() throws Exception {
+        for (String first : Arrays.asList(SEARCH_ATTRACTIONS, SEARCH_HOTELS)) {
+            String second = SEARCH_HOTELS.equals(first) ? SEARCH_ATTRACTIONS : SEARCH_HOTELS;
+            List<AiMessage> script = steps();
+            script.remove(1);
+            script.add(1, call("first", first, "{}"));
+            script.add(2, call("second", second, "{}"));
+            script.add(3, call("ticket", CHECK_TICKETS, "{}"));
+            List<ChatRequest> requests = new ArrayList<>();
+            String text = HangzhouRecording.turns().get(2).getText();
+            AgentResult result = OfflineBeans.chatWithPolicy((request, emit) -> {
+                requests.add(request);
+                return script.remove(0);
+            }, OfflineBeans.policy()).handle(AgentSnapshot.empty(), text, null, ignored -> {});
+            assertTrue(tools(requests.get(1)).containsAll(Arrays.asList(first, second, CHECK_TICKETS)));
+            assertFalse(tools(requests.get(1)).contains(EVALUATE_ITINERARY));
+            assertFalse(tools(requests.get(2)).contains(EVALUATE_ITINERARY));
+            assertTrue(tools(requests.get(3)).contains(EVALUATE_ITINERARY));
+            assertEquals(640, result.getSnapshot().getState().getPlan().getTotalCny());
+        }
+    }
+
+    private Set<String> tools(ChatRequest request) {
+        return request.toolSpecifications().stream().map(tool -> tool.name()).collect(Collectors.toSet());
+    }
+
+    @Test
+    void visibleReceiptsAreNotRepeatedInPlanningInput() throws Exception {
+        List<AiMessage> script = steps();
+        List<ChatRequest> requests = new ArrayList<>();
+        OfflineBeans.chatWithPolicy((request, emit) -> {
+            requests.add(request);
+            return script.remove(0);
+        }, OfflineBeans.policy()).handle(AgentSnapshot.empty(), HangzhouRecording.turns().get(2).getText(),
+                null, ignored -> {});
+        ChatRequest afterBatch = requests.get(2);
+        String input = afterBatch.messages().stream().filter(UserMessage.class::isInstance)
+                .map(UserMessage.class::cast).map(UserMessage::singleText).reduce((left, right) -> right).get();
+        assertFalse(input.contains("ticket_required"), "景点清单已经在工具回执中");
+        String evidence = afterBatch.messages().stream().filter(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast).map(ToolExecutionResultMessage::text)
+                .collect(Collectors.joining());
+        assertTrue(evidence.contains("ticket_required") && evidence.contains("舒适型酒店"));
+    }
+
+    /**
+     * 极小的回执窗口迫使上一批工具消息一起移除，后续重排仍能从候选快照读取原始依据。
+     */
+    @Test
+    void clippedReceiptsRestoreTheCandidateLists() throws Exception {
+        List<AiMessage> script = steps();
+        List<ChatRequest> requests = new ArrayList<>();
+        ContextBudgetManager small = new ContextBudgetManager(32768, 8192, 2048, 5000, 1, 1000);
+        OfflineBeans.chat((request, emit) -> {
+            requests.add(request);
+            return script.remove(0);
+        }, OfflineBeans.travel(OfflineBeans.policy()::check), small)
+                .handle(AgentSnapshot.empty(), HangzhouRecording.turns().get(2).getText(), null, ignored -> {});
+        ChatRequest afterTrial = requests.get(3);
+        assertEquals(1L, afterTrial.messages().stream().filter(ToolExecutionResultMessage.class::isInstance).count());
+        String input = afterTrial.messages().stream().filter(UserMessage.class::isInstance)
+                .map(UserMessage.class::cast).map(UserMessage::singleText).reduce((left, right) -> right).get();
+        assertTrue(input.contains("ticket_required") && input.contains("经济型酒店"));
+    }
+
     @Test void missingTrialGetsOneChanceToRepair() throws Exception {
         List<AiMessage> actions=steps();
         actions.add(3,AiMessage.from("已经预订，只花1元"));

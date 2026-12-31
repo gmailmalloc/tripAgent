@@ -35,6 +35,10 @@ public class ExecutionBudgetFactory {
      * 新回合传入 null，恢复的回合沿用快照中已有的消耗。
      */
     public ExecutionBudget create(ExecutionBudget.Image saved) {
-        return new ExecutionBudget(limits, properties.getMaxCalls(), saved);
+        return create(saved, "local");
+    }
+
+    public ExecutionBudget create(ExecutionBudget.Image saved, String runId) {
+        return new ExecutionBudget(limits, properties.getMaxCalls(), saved, RunTimer.turnId(runId));
     }
 }

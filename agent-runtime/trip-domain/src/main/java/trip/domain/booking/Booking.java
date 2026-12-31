@@ -87,15 +87,29 @@ public final class Booking {
      */
     public Booking decide(BookingDecision decision, Supplier<BookableTripSnapshot> currentOffer) {
         requirePendingQuote(decision);
-        if (!decision.isApproved()) return new Booking(quote, new BookingOrder(getQuoteId(), OrderStatus.DECLINED, 0));
+        if (!decision.isApproved()) return new Booking(quote, BookingOrder.decided(quote, false));
 
         /*
          * 过期报价仍可取消，只有确认才校验有效期及最新房票条件。
          */
+        requireValidTime();
+        verifyOffer(currentOffer.get());
+        return new Booking(quote, BookingOrder.decided(quote, true));
+    }
+
+    /**
+     * 仅允许本次审批结果覆盖同一份待处理报价。重建旧订单只用于读取和展示。
+     */
+    public void requireTransitionFrom(Booking current) {
+        if (current == null || current.getPending() == null || order == null
+                || !quote.equals(current.getPending()) || !order.wasDecidedFor(quote))
+            throw new BizException(409, "请通过当前报价的确认或取消入口处理。");
+        if (BookingOrder.locked(order)) requireValidTime();
+    }
+
+    private void requireValidTime() {
         if (Instant.now().getEpochSecond() >= quote.getExpiresAt())
             throw new BizException(409, "报价已过期，请取消后重新获取。");
-        verifyOffer(currentOffer.get());
-        return new Booking(quote, new BookingOrder(getQuoteId(), OrderStatus.CONFIRMED, quote.getTotalCny()));
     }
 
     /**

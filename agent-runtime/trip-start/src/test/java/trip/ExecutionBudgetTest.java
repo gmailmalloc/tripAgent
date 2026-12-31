@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import trip.application.agent.ExecutionBudget.Image;
 import trip.application.agent.ExecutionBudget.Stop;
 import trip.application.agent.ExecutionBudget;
+import trip.application.agent.ExecutionBudgetFactory;
 import trip.application.agent.RunLimits;
 import trip.client.json.Json;
 
@@ -16,6 +17,17 @@ import static trip.client.api.ToolContract.CHECK_TICKETS;
 import static trip.client.api.ToolContract.SEARCH_HOTELS;
 
 class ExecutionBudgetTest {
+    @Test
+    void telemetrySeparatesTurnsWithinOneSessionAndKeepsTheIdAcrossResume() {
+        String first = "same-session:0:first-run";
+        String second = "same-session:1:second-run";
+        ExecutionBudgetFactory factory = OfflineBeans.budgets(RunLimits.defaults());
+        ExecutionBudget budget = factory.create(null, first);
+        assertNotEquals(budget.getTurnId(), factory.create(null, second).getTurnId());
+        assertEquals(budget.getTurnId(), factory.create(budget.getImage(), first).getTurnId());
+        assertFalse(budget.getTurnId().contains("session"));
+    }
+
     @Test void checksAllToolAllowancesBeforeSubmittingTheBatch() {
         ExecutionBudget budget = OfflineBeans.budget(RunLimits.defaults(), null);
         budget.reserveTools(List.of(CHECK_TICKETS, CHECK_TICKETS));

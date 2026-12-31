@@ -3,6 +3,7 @@ package trip.application.intent;
 import lombok.Value;
 import trip.BizException;
 import trip.domain.hotel.HotelTier;
+import trip.domain.planning.TravelPolicy;
 import trip.domain.shared.Text;
 import trip.domain.trip.Trip;
 import trip.domain.trip.TripChanges;
@@ -14,7 +15,7 @@ import java.util.Objects;
 import static trip.application.intent.ChangeAuthorization.Field.*;
 
 /**
- * 语义抽取交给模型。Java 只检查实际差异、授权作用域、值及其原文来源。
+ * 先校验提案与证据的一致性，再独立核实受保护的写操作。无法核实的提案不能进入执行阶段。
  */
 public final class ChangeAuthorization {
     /**
@@ -66,13 +67,49 @@ public final class ChangeAuthorization {
     /**
      * 先核对证据出处，再分别检查行程差异与附加动作，最后排除保留原选项和允许替换之间的冲突。
      */
-    static void check(Trip before, Trip after, HotelTier previousTier, IntentProposal proposal, String user) {
+    static boolean check(Trip before, Trip after, TravelPolicy policy, IntentProposal proposal, String user) {
+        HotelTier previousTier = before.getPlan() == null ? null : before.getPlan().getHotelTier();
         ChangeAuthorization auth = new ChangeAuthorization(proposal.getEvidence(), user);
         auth.checkTripChanges(before, after, proposal.getChanges());
-        auth.checkActions(previousTier, proposal);
+        auth.checkActions(proposal);
+        if (proposal.getHotelTier() != null && proposal.getHotelTier() != previousTier)
+            auth.requireHotel(user, proposal.getHotelTier(), policy);
+        if (!Objects.equals(before.getBudget(), after.getBudget()))
+            WriteEvidence.requireBudget(user, auth.entries.get(BUDGET).getSource(), after.getBudget());
+        if (proposal.getType() == IntentProposal.Type.PREVIEW_QUOTE) WriteEvidence.requireQuote(user);
         auth.rejectConflict(HOTEL_TIER, CHANGE_HOTEL);
         auth.rejectConflict(TICKET_NAME, CHANGE_TICKET);
         auth.rejectConflict(SCHEDULE, CHANGE_SCHEDULE);
+        return auth.confirmsQuantities(before, after, proposal.getChanges(), user);
+    }
+
+    /**
+     * 同时核实完整原文和模型引用，不能从更长的问句中只截取肯定片段。
+     */
+    private boolean confirmsQuantities(Trip before, Trip after, TripChanges patch, String user) {
+        return WriteEvidence.confirmedCounts(before, after, user)
+                && confirmedSource(QTY, before.getQty(), after.getQty())
+                && confirmedSource(DAYS, before.getDays(), after.getDays())
+                && (patch == null || patch.getTicketDay() == null
+                || confirmedSource(TICKET_DAY, before.getTicketDay(), after.getTicketDay()));
+    }
+
+    private boolean confirmedSource(Field field, Integer previous, Integer next) {
+        return Objects.equals(previous, next)
+                || WriteEvidence.confirmsCount(field, next, entries.get(field).getSource());
+    }
+
+    /**
+     * 旧版已完成的草稿可能没有保留模型提案。按原会话与待提交快照的实际差异重新核对关键写入。
+     */
+    public static void verifyRecoveredWrites(Trip before, Trip next, boolean quoting, String text) {
+        if (!Objects.equals(before.getBudget(), next.getBudget())) {
+            if (next.getBudget() == null) throw BizException.clarification("预算变更依据不完整。");
+            WriteEvidence.requireBudget(text, text, next.getBudget());
+        }
+        if (!WriteEvidence.confirmedCounts(before, next, text))
+            throw BizException.clarification("旧草稿的出行人数或天数与原文不符。");
+        if (quoting) WriteEvidence.requireQuote(text);
     }
 
     /**
@@ -93,16 +130,24 @@ public final class ChangeAuthorization {
     }
 
     /**
-     * 单独检查住宿档次、替换权限和申请报价。允许规划行程不会自动获得这些权限。
+     * 单独检查替换权限和申请报价。允许规划行程不会自动获得这些权限。
      */
-    private void checkActions(HotelTier previousTier, IntentProposal proposal) {
-        if (proposal.getHotelTier() != null && proposal.getHotelTier() != previousTier)
-            require(HOTEL_TIER, proposal.getHotelTier().getValue());
+    private void checkActions(IntentProposal proposal) {
         /*
          * 首次编排 SCHEDULE 不授予重排既有日程的权限。
          */
         for (IntentProposal.Adjust adjustment : proposal.getAlternatives()) require(adjustment.getPermission(), null);
         if (proposal.getType() == IntentProposal.Type.PREVIEW_QUOTE) require(QUOTE, null);
+    }
+
+    /**
+     * 证据值可能引用目录名称，也可能使用枚举编码。两者必须解析到同一档次且有直接原文授权。
+     */
+    private void requireHotel(String user, HotelTier selected, TravelPolicy policy) {
+        Evidence entry = entries.get(HOTEL_TIER);
+        if (entry == null || entry.getEffect() != Effect.ALLOW || AdjustmentScope.tierFor(entry.getValue(), policy) != selected)
+            throw new BizException("酒店档次与证据不一致，请核对直接指定的住宿。");
+        WriteEvidence.requireHotel(user, entry.getSource(), selected, policy);
     }
 
     /**
@@ -127,6 +172,7 @@ public final class ChangeAuthorization {
         Evidence entry = entries.get(field);
         if (entry == null || entry.getEffect() != Effect.ALLOW || !Objects.equals(value, entry.getValue()))
             throw new BizException("变更缺少一致的正向原文依据：" + field);
+        WriteEvidence.checkLiteral(field, entry.getSource(), value);
         if ((field == DESTINATION || field == TICKET_NAME) && !entry.getSource().contains(value))
             throw new BizException("地点或门票名称必须直接来自本轮原文。");
     }

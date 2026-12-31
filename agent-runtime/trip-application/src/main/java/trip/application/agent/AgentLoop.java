@@ -125,7 +125,7 @@ public class AgentLoop {
         /*
          * 只有模型调用成功才消费反馈，失败后仍可从检查点恢复。
          */
-        AiMessage response = modelInvoker.invoke(request, context.getResources());
+        AiMessage response = modelInvoker.invoke(request, context.getResources(), ModelInvoker.Stage.PLANNING);
         context.getSearch().consumeFeedback();
         return response;
     }
@@ -154,6 +154,17 @@ public class AgentLoop {
         String reply = stopNotice(outcome) + ResultValidator.requireReply(resultValidator.check(context, missing));
         emitReply(reply, emit);
         return reply;
+    }
+
+    /**
+     * 只有模型声明且程序可证明的目标才允许直接交付。其他情况继续让模型根据回执决策。
+     * 提前交付复用正式的候选选择、验收和回复通道。
+     */
+    public Optional<String> finishIfReady(AgentContext context, Consumer<AgentEvent> emit) {
+        ResultValidator.GoalStatus status = resultValidator.goalStatus(context);
+        if (status == ResultValidator.GoalStatus.IN_PROGRESS) return Optional.empty();
+        Stop stop = status == ResultValidator.GoalStatus.SATISFIED ? Stop.ANSWER : Stop.MISSING;
+        return Optional.of(deliver(context, stop, emit));
     }
 
     /**

@@ -348,6 +348,34 @@ public final class ChatSession {
             return new Summary(through, next, sameCursor && retryPending, sameCursor ? deferUntilMessage : 0);
         }
 
+        /**
+         * 明确限于当次的条件不交给后续历史提取。
+         */
+        public boolean shouldSkipExtraction(String text) {
+            return PreferenceEvidence.temporary(text);
+        }
+
+        /**
+         * 核对独立口味声明，不授予写权限。实际更新仍需对应事实的编号、版本和本轮原文。
+         */
+        public boolean declaresTasteChange(String text, String flavor) {
+            return PreferenceEvidence.declaresTasteChange(text, flavor, memory.getFacts());
+        }
+
+        /**
+         * 从旧草稿恢复本轮新事实时，按实际变更反查原主体与证据，不能把已保存的编号当作许可。
+         */
+        public void verifyRecoveredPreferences(MemorySnapshot next, int source, String text) {
+            requireCurrentFacts(next);
+            for (MemoryFact fact : next.getFacts()) {
+                if (fact.getSource() != source) continue;
+                MemoryFact previous = memory.getFacts().stream()
+                        .filter(item -> item.getId().equals(fact.getId())).findFirst().orElse(null);
+                if (!PreferenceEvidence.supportsRecovered(fact, previous, memory.getFacts(), text))
+                    throw BizException.clarification("偏好变更依据不完整。");
+            }
+        }
+
         private static Summary empty() {
             return new Summary(0, MemorySnapshot.EMPTY, false, 0);
         }

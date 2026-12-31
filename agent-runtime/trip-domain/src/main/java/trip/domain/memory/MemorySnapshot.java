@@ -1,13 +1,15 @@
 package trip.domain.memory;
 
 import lombok.Value;
+import trip.BizException;
 import trip.domain.shared.Immutable;
 
 import java.beans.ConstructorProperties;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 归属于当前会话。保留撤销版本，旧消息晚到也不能重新激活它。
@@ -33,13 +35,29 @@ public class MemorySnapshot {
         this.facts = facts;
     }
 
-    /**
-     * 在当前业务支持的选项中，按证据来源选出最近声明且仍有效的偏好。
-     */
     public String latestMatchingValue(Collection<String> supported) {
-        return facts.stream().filter(MemoryFact::isActive)
-                .filter(fact -> supported.contains(fact.getValue()))
-                .max(Comparator.comparingInt(MemoryFact::getSource))
-                .map(MemoryFact::getValue).orElse(null);
+        return rememberedTaste("", supported);
+    }
+
+    /**
+     * 只读取相关主体的有效口味事实，多个主体存在冲突时交由用户澄清。
+     */
+    public String rememberedTaste(String text, Collection<String> supported) {
+        Set<String> named = new LinkedHashSet<>();
+        for (MemoryFact fact : facts) {
+            if (text.contains(fact.getSubject())) named.add(fact.getSubject());
+        }
+        Set<String> values = new LinkedHashSet<>();
+        for (MemoryFact fact : facts) {
+            if (!fact.isActive() || !"口味".equals(fact.getKey())) continue;
+            if (!named.isEmpty() && !named.contains(fact.getSubject())) continue;
+            if (supported.contains(fact.getValue())) values.add(fact.getValue());
+        }
+        return singleTaste(values);
+    }
+
+    private String singleTaste(Set<String> values) {
+        if (values.size() > 1) throw BizException.clarification("存在不同的口味偏好，请明确要按谁的口味推荐。");
+        return values.isEmpty() ? null : values.iterator().next();
     }
 }

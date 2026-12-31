@@ -82,10 +82,26 @@ final class ToolContext {
         return messages;
     }
 
+    /**
+     * 调用和回执必须成对移除。混合批次中的其他查询结果仍由候选集和只读缓存保留。
+     */
+    void discardBatchesContaining(String tool) {
+        batches.removeIf(batch -> batch.getAction().getCalls().stream().anyMatch(call -> tool.equals(call.getName())));
+        completed.remove(tool);
+        tokens = batches.stream().mapToInt(Batch::getTokens).sum();
+    }
+
     boolean dropOldest() {
         if (batches.size()<2) return false;
         tokens -= batches.removeFirst().getTokens();
         return true;
+    }
+
+    /**
+     * 只依据实际留在模型窗口内的完整回执去重。仅凭累计执行次数无法判断回执是否已被裁剪。
+     */
+    boolean containsReceipt(String payload) {
+        return batches.stream().anyMatch(batch -> batch.getObservations().contains(payload));
     }
 
     void appendTo(List<ChatMessage> target) { batches.forEach(b -> b.appendTo(target)); }

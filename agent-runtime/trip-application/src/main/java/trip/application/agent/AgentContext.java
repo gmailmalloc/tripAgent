@@ -2,6 +2,8 @@ package trip.application.agent;
 
 import lombok.Getter;
 import lombok.Value;
+import trip.application.intent.AdjustmentScope;
+import trip.application.intent.DiningSelection;
 import trip.application.intent.ValidatedIntent;
 import trip.application.memory.MemoryCoverage;
 import trip.application.routing.ExecutionDecision;
@@ -9,9 +11,11 @@ import trip.application.tool.ToolCallGuard;
 import trip.client.api.ToolContract;
 import trip.client.dto.*;
 import trip.domain.booking.*;
+import trip.domain.dining.DiningPreference;
 import trip.domain.dining.Restaurant;
 import trip.domain.hotel.HotelTier;
 import trip.domain.planning.TravelPolicy;
+import trip.domain.planning.TripChangePolicy;
 import trip.domain.planning.TripEvaluation;
 import trip.domain.ticket.TicketAvailability;
 import trip.domain.trip.Trip;
@@ -53,6 +57,23 @@ public final class AgentContext {
      */
     @Getter
     private ExecutionDecision execution;
+
+    /**
+     * 运行期授权根据原始输入生成，检查点不需要保存第二份权限。
+     */
+    @Getter
+    private TripChangePolicy adjustments;
+
+    /**
+     * 从本轮原文和已校验的记忆生成，检查点恢复时重新计算，无需扩展存储格式。
+     */
+    private DiningPreference dining;
+
+    /**
+     * 恢复时仍以本轮最初的原文和已提交住宿档次为准，不能用模型后续试算结果重新定义许可。
+     */
+    private final String userText;
+    private final HotelTier originalTier;
 
     /**
      * 本轮正在编辑的行程，试算结果和余票都必须与它匹配。
@@ -107,6 +128,13 @@ public final class AgentContext {
      * 从会话快照建立工作副本。续跑时再由 {@link #restore} 加载检查点中的变更。
      */
     public AgentContext(TravelPolicy policy, AgentSnapshot snapshot, Consumer<AgentEvent> emit, ExecutionBudget resources) {
+        this(policy, snapshot, emit, resources, "");
+    }
+
+    public AgentContext(TravelPolicy policy, AgentSnapshot snapshot, Consumer<AgentEvent> emit,
+                        ExecutionBudget resources, String userText) {
+        this.userText = userText;
+        this.originalTier = snapshot.getState().getPlan() == null ? null : snapshot.getState().getPlan().getHotelTier();
         this.policy = Objects.requireNonNull(policy);
         this.emit = emit;
         this.resources = resources;
@@ -123,7 +151,7 @@ public final class AgentContext {
      */
     public void accept(ExecutionDecision decision) {
         if (execution != null) throw new IllegalStateException("一轮只能路由一次");
-        execution = decision;
+        bindDecision(decision);
         ValidatedIntent intent = decision.getIntent();
         if (decision.getAllowedTools().contains(ToolContract.FIND_RESTAURANTS)) recommend(Collections.emptyList());
         if (mustKeepCurrentTrip(intent)) return;
@@ -132,6 +160,18 @@ public final class AgentContext {
         if (!intent.getMemory().equals(summary.getMemory())) {
             summary = summary.advance(summary.getCoveredMessages(), intent.getMemory());
             recommend(Collections.emptyList());
+        }
+    }
+
+    private void bindDecision(ExecutionDecision decision) {
+        execution = decision;
+        if (decision != null && decision.getIntent().getRequest() != null) {
+            ValidatedIntent intent = decision.getIntent();
+            adjustments = AdjustmentScope.from(intent, originalTier, userText, policy);
+            if (decision.getAllowedTools().contains(ToolContract.FIND_RESTAURANTS)) {
+                dining = DiningSelection.resolve(userText, policy.getDiningOptions(),
+                        intent.getMemory(), intent.getRequest().getDiningPreference());
+            }
         }
     }
 
@@ -149,6 +189,7 @@ public final class AgentContext {
     private void applyCandidate(Trip candidate) {
         if (trip.sameRevision(candidate)) return;
         requireEditable();
+        adjustments.verifyInitialChoice(trip, candidate);
         trip = trip.adopt(candidate, policy);
         order = null;
     }
@@ -162,12 +203,12 @@ public final class AgentContext {
     }
 
     /**
-     * 优先使用本次明确提出的口味，否则从有效偏好中选取来源最新且业务支持的一项。
+     * 推荐路径只使用已核实的本轮口味，避免按时间顺序把同行人的偏好混在一起。
      */
-    public String diningPreference() {
-        if (execution != null && execution.getIntent().getRequest().getDiningPreference() != null)
-            return execution.getIntent().getRequest().getDiningPreference();
-        return summary.getMemory().latestMatchingValue(policy.getDiningOptions());
+    public DiningPreference diningPreference() {
+        if (dining != null) return dining;
+        return new DiningPreference(summary.getMemory().latestMatchingValue(policy.getDiningOptions()),
+                DiningPreference.Effect.PREFER);
     }
 
     /**
@@ -176,6 +217,8 @@ public final class AgentContext {
     public AgentContext readOnlyCopy(AgentSnapshot snapshot) {
         AgentContext copy = new AgentContext(policy, snapshot, ignored -> {}, resources.forRead());
         copy.execution = execution;
+        copy.adjustments = adjustments;
+        copy.dining = dining;
         return copy;
     }
 
@@ -197,6 +240,16 @@ public final class AgentContext {
         trip = trip.evaluateCandidate(candidate, policy, tier);
         order = null;
         return trip.getPlan();
+    }
+
+    /**
+     * 清除旧回执及其展示步骤，保留授权、候选和已消耗的执行额度。
+     */
+    public void invalidateTicket() {
+        trip = trip.clearAvailability();
+        guard.discardTickets();
+        search.consumeFeedback();
+        steps.removeIf(step -> step.getTasks() != null && step.getTasks().contains(ToolContract.CHECK_TICKETS));
     }
 
     public void rememberTicket(TicketAvailability result) {
@@ -239,7 +292,8 @@ public final class AgentContext {
      * 标记后续摘要可跳过的消息。偏好原文只有被完整提取后才能跳过。
      */
     private boolean skipMemoryExtraction(String text) {
-        if (execution == null) return true;
+        if (execution == null || execution.getIntent().isClarificationRequired()
+                || summary.shouldSkipExtraction(text)) return true;
         ExecutionDecision.Workflow workflow = execution.getWorkflow();
         if (workflow == ExecutionDecision.Workflow.QUERY || workflow == ExecutionDecision.Workflow.PREVIEW_QUOTE)
             return true;
@@ -285,7 +339,7 @@ public final class AgentContext {
         pending = saved.getPending();
         summary = saved.getSummary();
         steps.addAll(saved.getSteps());
-        execution = saved.getDecision();
+        bindDecision(saved.getDecision());
         tracker.restore(saved.getProgress());
         guard.restore(saved.getCache());
         search.restore(saved.getSearch());

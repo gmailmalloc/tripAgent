@@ -85,7 +85,9 @@ public class ChatCompletions implements ModelGateway {
      */
     @Override
     public Response exchange(ChatRequest request, Consumer<AgentEvent> emit, long timeoutMillis) throws Exception {
-        CompletionRequest body = ChatPayload.request(config.getModel(), request, settings);
+        long started = System.nanoTime();
+        String model = request.modelName() == null ? config.getModel() : request.modelName();
+        CompletionRequest body = ChatPayload.request(model, request, settings);
         HttpURLConnection connection = openConnection(timeoutMillis);
         byte[] payload = Json.stringify(body).getBytes(UTF_8);
         connection.setFixedLengthStreamingMode(payload.length);
@@ -93,7 +95,7 @@ public class ChatCompletions implements ModelGateway {
             send(connection, payload);
             int status = connection.getResponseCode();
             if (status != 200) throw httpFailure(status);
-            return readResponse(connection, emit);
+            return readResponse(connection, emit, started);
         } catch (java.net.ConnectException | java.net.UnknownHostException ex) {
             throw new BizException(502, "模型连接失败，请检查模型地址或网络。", BizException.Kind.TRANSIENT);
         } catch (IllegalArgumentException ex) {
@@ -153,21 +155,21 @@ public class ChatCompletions implements ModelGateway {
     /**
      * 根据响应类型选择完整 JSON 或 SSE 解析路径，兼容未按流式请求返回分片的网关。
      */
-    private Response readResponse(HttpURLConnection connection, Consumer<AgentEvent> emit)
+    private Response readResponse(HttpURLConnection connection, Consumer<AgentEvent> emit, long started)
             throws IOException, InterruptedException {
         try (BufferedReader in = new BufferedReader(new InputStreamReader(connection.getInputStream(), UTF_8))) {
             String type = connection.getContentType();
             boolean json = type != null && type.split(";", 2)[0].strip().equalsIgnoreCase("application/json");
-            return read(in, json, emit);
+            return read(in, json, emit, started);
         }
     }
 
     /**
      * 两种响应共用同一个组装器，在返回前统一检查是否正常结束且内容完整。
      */
-    private static Response read(BufferedReader in, boolean json, Consumer<AgentEvent> emit)
+    private static Response read(BufferedReader in, boolean json, Consumer<AgentEvent> emit, long started)
             throws IOException, InterruptedException {
-        ResponseAssembler response = new ResponseAssembler(json, emit);
+        ResponseAssembler response = new ResponseAssembler(json, emit, started);
         if (json) {
             /*
              * 兼容网关可能返回包含换行的完整 JSON。
@@ -213,7 +215,11 @@ public class ChatCompletions implements ModelGateway {
          */
         private boolean finished;
 
-        private ResponseAssembler(boolean json, Consumer<AgentEvent> emit) {
+        private final long started;
+        private Long firstTokenMillis;
+
+        private ResponseAssembler(boolean json, Consumer<AgentEvent> emit, long started) {
+            this.started = started;
             this.json = json;
             this.finished = json;
             this.emit = emit;
@@ -252,6 +258,10 @@ public class ChatCompletions implements ModelGateway {
             acceptFinishReason(choice.getFinishReason());
             Part part = json ? choice.getMessage() : choice.getDelta();
             if (part == null) return;
+            if (firstTokenMillis == null && (!part.getToolCalls().isEmpty()
+                    || part.getContent() != null && !part.getContent().isEmpty())) {
+                firstTokenMillis = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            }
             appendCalls(part);
             appendText(part.getContent());
         }
@@ -262,7 +272,7 @@ public class ChatCompletions implements ModelGateway {
         }
 
         private void recordUsage(CompletionChunk.Usage counts) {
-            if (counts != null) usage = new Usage(counts.getPromptTokens(), counts.getCompletionTokens());
+            if (counts != null) usage = new Usage(counts.getPromptTokens(), counts.getCompletionTokens(), counts.getReasoningTokens());
         }
 
         /**
@@ -316,7 +326,7 @@ public class ChatCompletions implements ModelGateway {
                 throw new BizException(502, "模型没有给出完整回复，请重试。");
             AiMessage message = calls.isEmpty() ? AiMessage.from(text.toString())
                     : AiMessage.from(calls.values().stream().map(CallFragments::complete).toList());
-            return new Response(message, usage);
+            return new Response(message, usage, firstTokenMillis);
         }
     }
 

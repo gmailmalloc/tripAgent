@@ -1,5 +1,6 @@
 package trip.application.agent;
 
+import lombok.Getter;
 import lombok.Value;
 import trip.BizException;
 import trip.client.json.JsonShape;
@@ -55,7 +56,14 @@ public final class ExecutionBudget {
     /**
      * 每次尝试都占用请求次数，包含失败和重试。
      */
+    @Getter
     private int requests;
+
+    /**
+     * 仅用于跨线程关联性能记录，不加入业务快照。
+     */
+    @Getter
+    private final String turnId;
 
     /**
      * 累计消耗量，输入和输出共同扣减同一 Token 上限。
@@ -69,7 +77,8 @@ public final class ExecutionBudget {
     private final Map<String,Integer> toolCalls = new HashMap<>();
     private Stop stop;
 
-    ExecutionBudget(RunLimits limits, int maxToolCalls, Image saved) {
+    ExecutionBudget(RunLimits limits, int maxToolCalls, Image saved, String turnId) {
+        this.turnId = turnId;
         this.limits = limits;
         this.maxToolCalls = maxToolCalls;
         previousMillis = saved == null ? 0 : saved.getElapsedMillis();
@@ -86,7 +95,7 @@ public final class ExecutionBudget {
      * 并行只读工具使用隔离的工作副本。整批额度在分发前已由主线程扣除。
      */
     ExecutionBudget forRead() {
-        return new ExecutionBudget(limits, maxToolCalls, null);
+        return new ExecutionBudget(limits, maxToolCalls, null, turnId);
     }
 
     /**

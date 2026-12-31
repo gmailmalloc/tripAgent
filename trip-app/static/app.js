@@ -1,3 +1,4 @@
+import {observation} from './observe.js';
 import {icon} from './icons.js';
 import {escape, itinerary, message, quotation, tripLabel} from './render.js';
 
@@ -5,7 +6,27 @@ const $ = s => document.querySelector(s);
 const $$ = s => document.querySelectorAll(s);
 const root=$('#workspace'), scroll=$('#scroll'), chat=$('#messages'), input=$('#text');
 const base='/api/sessions';
-let sessions=[], current=null, busy=false;
+let sessions=[], current=null, busy=false, observing=false;
+const cards=new Map();
+$('#teach').onclick=()=>{
+  observing=!observing;
+  $('#teach').setAttribute('aria-pressed',String(observing));
+  $('#teaching-note').hidden=!observing;
+  if (!observing) {
+    cards.clear();
+    $$('.study').forEach(card=>card.remove());
+  }
+  position();
+};
+
+function commitObserved(session,trace) {
+  const card=trace?.commit(session);
+  if (card) {
+    cards.forEach(previous=>previous.open=false);
+    cards.set(session.messages.length-1,card);
+  }
+  remember(session);
+}
 const selectedKey='trip-agent.learning.current';
 
 $$('[data-icon]').forEach(el => el.innerHTML=icon(el.dataset.icon));
@@ -89,7 +110,7 @@ function tick() {
 }
 setInterval(tick,1000);
 function controls() {
-  $$('#new,#sessions button,#recovery button,[data-ask],[data-decision]').forEach(el=>el.disabled=busy || !current);
+  $$('#teach,#new,#sessions button,#recovery button,[data-ask],[data-decision]').forEach(el=>el.disabled=busy || !current);
   input.disabled=busy || !current;
   input.placeholder=current?.pending?'请输入“确认”或“取消”，或使用报价按钮':'告诉我你的旅行计划，或直接调整行程…';
   $('#send').disabled=input.disabled || !input.value.trim();
@@ -129,7 +150,7 @@ function historyList() {
 $('#filter').oninput=historyList;
 
 function paint(s) {
-  if (current?.id!==s.id) { input.value='';fitInput() }
+  if (current?.id!==s.id) { cards.clear();input.value='';fitInput() }
   current=s;
   $('#recovery').hidden=true;
   const found=sessions.find(item=>item.id===s.id);
@@ -138,7 +159,11 @@ function paint(s) {
   $('#chat-name').textContent=s.messages.length?s.title:'旅行对话';
   $('#saved').innerHTML=s.messages.length?icon('cloud')+'已保存到本机':'';
   $('#welcome').hidden=Boolean(s.messages.length);
-  chat.replaceChildren(...s.messages.map(m=>message(m.role,m.content,m.steps)));
+  chat.replaceChildren(...s.messages.map((m,index)=>{
+    const row=message(m.role,m.content,m.steps);
+    if (m.role==='assistant' && cards.has(index)) row.querySelector('.bubble').append(cards.get(index));
+    return row;
+  }));
   $('#context span').textContent=tripLabel(s.trip);
   if (s.pending) chat.insertAdjacentHTML('beforeend',quotation(s.pending,true));
   $('#details').innerHTML=itinerary(s);
@@ -234,7 +259,7 @@ $('#new').onclick=()=>interact(async()=>{
   input.value='';fitInput();closeDrawer();
 });
 
-async function readStream(res, bubble) {
+async function readStream(res, bubble, trace) {
   const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer='', result;
   try {
@@ -248,6 +273,7 @@ async function readStream(res, bubble) {
         if (!line.startsWith('data:')) continue;
         const e=JSON.parse(line.slice(5));
         const stick=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight < 85;
+        if (e.type==='observation' && e.observation) trace?.add(e.observation);
         if (e.type==='progress') waiting(e.text);
         if (e.type==='delta') {
           waiting('正在回复…');
@@ -275,7 +301,10 @@ function submit(text,runId) {
   if (text==='/reset') {$('#new').click();return}
   return interact(async()=>{
     const draft=message('assistant','');
-    const bubble=draft.querySelector('.bubble');
+    const body=draft.querySelector('.bubble');
+    const bubble=document.createElement('div');
+    body.append(bubble);
+    const trace=observing ? observation(current,body,Boolean(runId)) : null;
     bubble.classList.add('stream');
     $('#welcome').hidden=true;
     chat.append(message('user',text), draft);
@@ -285,8 +314,10 @@ function submit(text,runId) {
     closeDrawer();
     position();
     try {
-      const response=await request('/'+current.id+'/messages','POST',{version:current.version,text,run_id:runId});
-      remember(await readStream(response,bubble));
+      const data={version:current.version,text,run_id:runId};
+      if (trace) data.observe=true;
+      const response=await request('/'+current.id+'/messages','POST',data);
+      commitObserved(await readStream(response,bubble,trace),trace);
     } catch(err) {
       paint(current);
       if (err.uncommitted) {
@@ -307,7 +338,9 @@ function decision(approved) {
     const s=await request('/'+current.id+'/decision','POST',{
       quote_id:current.pending.quote_id,version:current.version,approved
     });
-    remember(s);
+    const trace=observing ? observation(current,document.createDocumentFragment()) : null;
+    trace?.add({phase:'decision',title:'用户审批',detail:'由预订流程核对报价和会话版本，本轮不调用模型。'});
+    commitObserved(s,trace);
     input.value='';fitInput();closeDrawer();
   });
 }

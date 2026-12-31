@@ -6,6 +6,7 @@ import trip.domain.memory.MemoryOperation;
 import trip.domain.trip.TripChanges;
 
 import java.beans.ConstructorProperties;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -37,6 +38,13 @@ public class IntentProposal {
         public ChangeAuthorization.Field getPermission() { return permission; }
     }
 
+    /**
+     * 模型明确声明目标可由程序核验时才允许提前收尾。省略、旧检查点和开放式搜索都继续规划。
+     * 这个字段不授予任何工具或行程修改权限。
+     */
+    public enum Completion { VERIFY_SELECTION, EXPLORE }
+
+    private Completion completion;
     private Type type;
 
     /**
@@ -75,10 +83,11 @@ public class IntentProposal {
      */
     private String diningPreference;
 
-    @ConstructorProperties({"type","changes","hotelTier","alternatives","queries","memoryOperations","question","evidence","diningPreference"})
+    @ConstructorProperties({"type","changes","hotelTier","alternatives","queries","memoryOperations","question","evidence","diningPreference","completion"})
     public IntentProposal(Type type, TripChanges changes, HotelTier hotelTier, List<Adjust> alternatives,
                           List<Field> queries, List<MemoryOperation> memoryOperations, String question,
-                          List<ChangeAuthorization.Evidence> evidence, String diningPreference) {
+                          List<ChangeAuthorization.Evidence> evidence, String diningPreference, Completion completion) {
+        this.completion = completion;
         this.evidence = copy(evidence);
         this.diningPreference = diningPreference;
         this.type = type;
@@ -88,6 +97,27 @@ public class IntentProposal {
         this.queries = copy(queries);
         this.memoryOperations = copy(memoryOperations);
         this.question = question;
+    }
+
+    /**
+     * 使用本轮核实过的推荐条件，沿用已有字段，恢复时无需再次猜测口味。
+     */
+    IntentProposal withDiningPreference(String selected) {
+        return new IntentProposal(type, changes, hotelTier, alternatives, queries, memoryOperations,
+                question, evidence, selected, completion);
+    }
+
+    /**
+     * 保留其他已核实的修改和原始证据，只收窄换票的执行权限。
+     * 路由看到备选后会进入规划循环，不再通过固定流程写入目标。
+     */
+    IntentProposal asTicketFallback() {
+        TripChanges primary = new TripChanges(changes.getDestination(), changes.getStartDate(),
+                changes.getDays(), changes.getQty(), changes.getBudget(), null, changes.getTicketDay());
+        List<Adjust> limited = new ArrayList<>(alternatives);
+        if (!limited.contains(Adjust.TICKET)) limited.add(Adjust.TICKET);
+        return new IntentProposal(type, primary, hotelTier, limited, queries, memoryOperations,
+                question, evidence, diningPreference, completion);
     }
 
     private static <T> List<T> copy(List<T> list) {

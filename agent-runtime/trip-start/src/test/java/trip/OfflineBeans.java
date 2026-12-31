@@ -73,9 +73,13 @@ public final class OfflineBeans {
     public static AgentSettings settings() { return SHARED.getBean(AgentSettings.class); }
 
     public static ExecutionBudget budget(RunLimits limits, ExecutionBudget.Image saved) {
+        return budgets(limits).create(saved);
+    }
+
+    static ExecutionBudgetFactory budgets(RunLimits limits) {
         DefaultListableBeanFactory factory = factory();
         factory.registerSingleton("runLimits", limits);
-        return factory.createBean(ExecutionBudgetFactory.class).create(saved);
+        return factory.createBean(ExecutionBudgetFactory.class);
     }
 
     public static AgentContext context(AgentSnapshot snapshot, Consumer<AgentEvent> emit) {
@@ -107,7 +111,7 @@ public final class OfflineBeans {
         factory.registerSingleton("catalog", CATALOG);
         factory.registerSingleton("policy", policy());
         factory.registerSingleton("modelOptions", new TripProperties.Llm("http://localhost", settings().getOfflineModel(), "mock",
-                Duration.ofSeconds(10), Duration.ofSeconds(90), true, true));
+                Duration.ofSeconds(10), Duration.ofSeconds(90), true, true, null, null, null, null, null));
         return factory;
     }
 
@@ -117,6 +121,29 @@ public final class OfflineBeans {
 
     public static ChatCmdExe chat(ModelGateway model, TravelGateway suppliers, ContextBudgetManager budget, RunLimits limits) {
         return agentFactory(model, suppliers, budget, limits).createBean(ChatCmdExe.class);
+    }
+
+    /**
+     * 仅替换恢复进程使用的供给策略，原检查点仍来自默认目录。
+     */
+    static ChatCmdExe chatWithPolicy(ModelGateway model, TravelPolicy current) {
+        DefaultListableBeanFactory factory = agentFactory(model, travel(current::check),
+                ContextBudgetManager.defaults(), RunLimits.defaults());
+        factory.destroySingleton("policy");
+        factory.registerSingleton("policy", current);
+        return factory.createBean(ChatCmdExe.class);
+    }
+
+    /**
+     * 在测试实例中单独收紧首次意图抽取，避免修改共享配置。
+     */
+    static ChatCmdExe chatWithIntentLimit(ModelGateway model, int firstLimit) {
+        DefaultListableBeanFactory factory = agentFactory(model, travel(policy()::check),
+                ContextBudgetManager.defaults(), RunLimits.defaults());
+        factory.destroySingleton("modelOptions");
+        factory.registerSingleton("modelOptions", new TripProperties.Llm("http://localhost", settings().getOfflineModel(),
+                "mock", Duration.ofSeconds(10), Duration.ofSeconds(90), true, true, null, null, firstLimit, null, null));
+        return factory.createBean(ChatCmdExe.class);
     }
 
     static AgentLoop loop(ModelGateway model) {

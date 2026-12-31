@@ -4,6 +4,7 @@ import trip.BizException;
 import trip.application.port.AggregateUnitOfWork;
 import trip.domain.booking.Booking;
 import trip.domain.booking.BookingRepository;
+import trip.domain.booking.BookingOrder;
 import trip.domain.conversation.ChatSession;
 import trip.domain.conversation.ChatSessionRepository;
 import trip.domain.planning.TravelPolicy;
@@ -141,7 +142,7 @@ public final class AggregateChanges {
             if (current == null) continue;
             ChatSession before = previous.getOrDefault(id, current);
             protectLockedBooking(before, current, bookings);
-            verifyNewQuote(before, current, trips, bookings);
+            verifyBookingChange(before, current, trips, bookings);
             advanceIndependentChange(id, current, sessions);
         }
     }
@@ -161,12 +162,15 @@ public final class AggregateChanges {
     }
 
     /**
-     * 会话首次关联或切换报价时，核对新预订与行程、票务和金额是否一致。
+     * 首次关联和确认都要按持久化行程复核，取消旧报价不要求它仍可预订。
      */
-    private void verifyNewQuote(ChatSession before, ChatSession current, TripRepository trips, BookingRepository bookings) {
+    private void verifyBookingChange(ChatSession before, ChatSession current, TripRepository trips, BookingRepository bookings) {
         String quoteId = current.getQuoteId();
-        if (quoteId == null || before != null && quoteId.equals(before.getQuoteId())) return;
+        if (quoteId == null) return;
+        boolean newReference = before == null || !quoteId.equals(before.getQuoteId());
+        if (!newReference && !changedBookings.contains(quoteId)) return;
         Booking booking = bookings.find(quoteId);
+        if (!newReference && booking != null && !BookingOrder.locked(booking.getOrder())) return;
         Trip trip = current.getTripId() == null ? null : trips.find(current.getTripId());
         if (trip == null || booking == null) throw new BizException(409, "缺少预订关联。");
         booking.verifyOffer(trip.bookableSnapshot(policy));

@@ -7,8 +7,10 @@ import trip.BizException;
 import trip.application.agent.ExecutionBudget.Stop;
 import trip.application.config.AgentLoopProperties;
 import trip.application.tool.ToolExecutor;
+import trip.client.api.ToolContract;
 
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.Optional;
 
 /**
@@ -43,11 +45,19 @@ public class CompletionPolicy {
     }
 
     /**
-     * 取路由授权与单项额度尚有剩余的工具交集，实际执行前仍要校验整批请求。
+     * 按本轮授权、剩余额度和真实候选动态提供菜单。读取工具互相独立，无固定调用顺序。
      */
     List<ToolSpecification> tools(AgentContext c) {
         return ToolExecutor.specifications().stream()
                 .filter(t -> c.getExecution().getAllowedTools().contains(t.name()))
-                .filter(t -> c.getResources().available(t.name())).toList();
+                .filter(t -> c.getResources().available(t.name()))
+                .filter(t -> ready(t.name(), c))
+                .collect(Collectors.toList());
+    }
+
+    private boolean ready(String tool, AgentContext state) {
+        if (ToolContract.EVALUATE_ITINERARY.equals(tool))
+            return state.getSearch().readyForEvaluation(state.getTrip());
+        return true;
     }
 }

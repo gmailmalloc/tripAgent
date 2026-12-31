@@ -45,6 +45,11 @@ trip:
   llm:
     base-url: ${TRIP_BASE_URL:https://model.zhenguanyu.com}
     model: ${TRIP_MODEL:model-glm-5.4}
+    intent-model: ${TRIP_INTENT_MODEL:}
+    memory-model: ${TRIP_MEMORY_MODEL:}
+    intent-initial-output: ${TRIP_INTENT_INITIAL_OUTPUT:}
+    planning-output: ${TRIP_PLANNING_OUTPUT:}
+    memory-output: ${TRIP_MEMORY_OUTPUT:}
     api-key: ${TRIP_API_KEY:}
 
 ---
@@ -59,4 +64,9 @@ trip:
   llm:
     base-url: ${TRIP_TEST_BASE_URL:http://127.0.0.1:11434/v1}
     model: ${TRIP_TEST_MODEL:model-glm-5.4}
+    intent-model: ${TRIP_TEST_INTENT_MODEL:}
+    memory-model: ${TRIP_TEST_MEMORY_MODEL:}
+    intent-initial-output: ${TRIP_TEST_INTENT_INITIAL_OUTPUT:}
+    planning-output: ${TRIP_TEST_PLANNING_OUTPUT:}
+    memory-output: ${TRIP_TEST_MEMORY_OUTPUT:}
     api-key: ${TRIP_TEST_API_KEY:local-test}

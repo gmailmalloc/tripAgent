@@ -66,6 +66,19 @@ class ProxyTest(unittest.TestCase):
             self.assertEqual(client.post("/api/health", json={}).status_code, 405)
             runtime.assert_not_called()
 
+    def test_teaching_event_is_forwarded_without_rewriting(self):
+        body = b'{"text":"hello","version":0,"observe":true}'
+        event = b'data: {"type":"observation","observation":{"phase":"route"}}\n\n'
+
+        def respond(request):
+            self.assertEqual(request.read(), body)
+            return httpx.Response(200, content=event, headers={"Content-Type": "text/event-stream"})
+
+        with TestClient(app, base_url=ORIGIN) as client, mock_runtime(respond):
+            result = client.post(SESSION + "/messages", content=body, headers={"Content-Type": "application/json"})
+            self.assertEqual(result.content, event)
+            self.assertEqual(client.get("/observe.js").status_code, 200)
+
     def test_offline_runtime(self):
         def fail(request):
             raise httpx.ConnectError("private details")

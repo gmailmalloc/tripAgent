@@ -84,7 +84,7 @@ public class IntentRecognitionService {
     public IntentProposal recognizeOnce(AgentContext state, String text, Map<Integer,String> pending, String correction)
             throws Exception {
         Input input = buildInput(state, text, pending, correction);
-        return gateway.recognize(prompts.getIntent(), Json.stringify(input), state.getResources());
+        return gateway.recognize(prompts.getIntent(), Json.stringify(input), correction != null, state.getResources());
     }
 
     /**

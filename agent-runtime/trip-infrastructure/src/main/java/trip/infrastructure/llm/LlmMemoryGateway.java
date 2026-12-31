@@ -90,7 +90,7 @@ public class LlmMemoryGateway implements MemoryModelGateway {
         ChatRequest request = summaryRequest(sources, existing, correction);
         if (budget.estimateRequest(request, settings) > budget.getInputLimit())
             throw new BizException(413, "摘要输入超过本轮预算。", BizException.Kind.INPUT_LIMIT);
-        AiMessage response = modelInvoker.invoke(request, resources);
+        AiMessage response = modelInvoker.invoke(request, resources, ModelInvoker.Stage.MEMORY);
         if (response.hasToolExecutionRequests() || response.text() == null) throw new BizException("摘要只允许返回 JSON。");
         return Json.readModelOutput(response.text(), MemoryPatch.class);
     }
@@ -101,11 +101,11 @@ public class LlmMemoryGateway implements MemoryModelGateway {
     private ChatRequest summaryRequest(Map<Integer,String> sources, List<MemoryContextProjector.View> existing,
                                        String correction) {
         MemoryInput data = new MemoryInput(sources, existing, correction);
-        Builder builder = ChatRequest.builder().modelName(options.getModel());
+        Builder builder = ChatRequest.builder().modelName(options.getMemoryModel());
         if (isJsonMode()) builder.responseFormat(ResponseFormat.JSON);
         int allowance = settings.getSummaryBase() + settings.getSummaryExtra() * (sources.size() - 1)
                 + Math.min(settings.getSummaryCap(), budget.estimateTokenCountInText(Json.stringify(sources)));
         return builder.messages(SystemMessage.from(prompts.getMemory()), UserMessage.from(Json.stringify(data)))
-                .maxOutputTokens(Math.min(budget.getOutput(), allowance)).build();
+                .maxOutputTokens(options.limit(options.getMemoryOutput(), Math.min(budget.getOutput(), allowance))).build();
     }
 }

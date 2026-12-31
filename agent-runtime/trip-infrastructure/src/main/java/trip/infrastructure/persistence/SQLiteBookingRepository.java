@@ -58,6 +58,7 @@ final class SQLiteBookingRepository implements BookingRepository {
     public void save(String sessionId, Booking booking, long expectedVersion) {
         try {
             if (expectedVersion == -1) {
+                if (booking.getPending() == null) throw stale();
                 insertQuote(sessionId, booking);
                 return;
             }
@@ -86,8 +87,7 @@ final class SQLiteBookingRepository implements BookingRepository {
      */
     private void verifyPendingQuote(Booking booking, long expectedVersion) {
         if (expectedVersion != 0 || booking.getVersion() != 1) throw stale();
-        Booking current = find(booking.getQuoteId());
-        if (current == null || current.getQuote() == null || !current.getQuote().equals(booking.getQuote())) throw stale();
+        booking.requireTransitionFrom(find(booking.getQuoteId()));
     }
 
     /**

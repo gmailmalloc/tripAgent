@@ -105,6 +105,38 @@ class RuntimeServerTest {
         return raw.lines().filter(line -> line.startsWith("data: ")).map(line -> object(line.substring(6))).toList();
     }
 
+    /**
+     * 以相同的杭州规划脚本对照。观察只能增加流式教学事件，不能额外请求模型或写入历史。
+     */
+    @Test
+    void observationIsOptInAndNeverPartOfTheSession() throws Exception {
+        HangzhouRecording.Turn turn = HangzhouRecording.turns().get(2);
+        AtomicInteger requests = new AtomicInteger();
+        start(OfflineBeans.chatWithPolicy((request, emit) ->
+                turn.getSteps().get(requests.getAndIncrement() % turn.getSteps().size()).answer(), OfflineBeans.policy()));
+        String path = create();
+        String plain = send("POST", path + "/messages", obj("version", 0, "text", turn.getText()), 200);
+        assertFalse(plain.contains("observation"));
+        String observed = create();
+        String stream = send("POST", observed + "/messages",
+                obj("version", 0, "text", turn.getText(), "observe", true), 200);
+        assertEquals(turn.getSteps().size() * 2, requests.get());
+        assertEquals(at(get(path), "/messages/1/content"), at(get(observed), "/messages/1/content"));
+        assertFalse(stringify(get(observed)).contains("observation"));
+        int previous = -1;
+        for (String phase : java.util.Arrays.asList("intent", "route", "model", "tools", "finish")) {
+            int position = stream.indexOf("\"phase\":\"" + phase + "\"");
+            assertTrue(position > previous, phase);
+            previous = position;
+        }
+        assertTrue(stream.indexOf("\"type\":\"done\"") > previous);
+        for (String line : stream.split("\n")) {
+            if (!line.contains("\"type\":\"observation\"")) continue;
+            assertFalse(line.contains("run_id") || line.contains("arguments") || line.contains("evidence"));
+            assertFalse(line.contains(turn.getText()));
+        }
+    }
+
     private static AgentResult reply(String text) {
         return new AgentResult(AgentSnapshot.empty(), text, List.of());
     }

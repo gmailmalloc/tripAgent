@@ -10,11 +10,15 @@ import trip.application.config.AgentSettings;
 import trip.application.intent.IntentProposal;
 import trip.application.memory.*;
 import trip.application.tool.ToolExecutor.Outcome;
+import trip.application.tool.TripTools;
+import trip.client.api.ToolContract;
 import trip.client.dto.AgentSnapshot.HistoryMessage;
 import trip.client.json.Json;
 import trip.client.json.JsonShape;
+import trip.domain.hotel.HotelOffer;
 import trip.domain.planning.TripEvaluation;
 import trip.domain.ticket.TicketAvailability;
+import trip.domain.trip.Attraction;
 import trip.domain.trip.Trip;
 
 import java.time.LocalDate;
@@ -84,6 +88,13 @@ public final class ContextManager {
             this.instructions = saved.getInstructions();
             restore(saved);
         }
+    }
+
+    /**
+     * 恢复时先移除包含旧票务证据的工具消息，再交给执行器重新查询。
+     */
+    public void discardTicketMessages() {
+        tools.discardBatchesContaining(ToolContract.CHECK_TICKETS);
     }
 
     public Map<Integer,String> getPending() { return history.getPending(); }
@@ -230,7 +241,7 @@ public final class ContextManager {
          * 各工具的累计完成次数，帮助模型识别已执行但回执已被裁剪的动作。
          */
         private Map<String,Integer> completed;
-        private PlanSearch.Image search;
+        private SearchEvidence search;
 
         /**
          * 上次验收未满足的要求，为模型下一次选择工具提供依据。
@@ -260,6 +271,32 @@ public final class ContextManager {
                 state.getSummary().getMemory(), budget.getSummary(), budget::estimateTokenCountInText);
         return new PlanningInput(state.getExecution().getIntent().getRequest(), state.getTrip(),
                 state.getPlan(), state.getTicket(), facts, history.getPending(), tools.completed(),
-                state.getSearch().getImage(), state.getSearch().getFeedback(), userText);
+                supplementalEvidence(), state.getSearch().getFeedback(), userText);
+    }
+
+    /**
+     * 工具回执已经提供了完整清单。只有对应批次被裁剪或内容变化时才补回候选和历史试算。
+     * 检查点继续保存完整的 PlanSearch.Image，不能因缩短模型输入而失去恢复依据。
+     */
+    private SearchEvidence supplementalEvidence() {
+        PlanSearch.Image search = state.getSearch().getImage();
+        boolean needPlaces = !search.getAttractions().isEmpty()
+                && !tools.containsReceipt(Json.stringify(new TripTools.AttractionOptions(search.getAttractions())));
+        boolean needRates = !search.getHotels().isEmpty()
+                && !tools.containsReceipt(Json.stringify(new TripTools.HotelOptions(search.getHotels())));
+        List<TripEvaluation> trials = new ArrayList<>();
+        for (TripEvaluation trial : search.getTrials()) {
+            if (!trial.equals(state.getPlan()) && !tools.containsReceipt(Json.stringify(trial))) trials.add(trial);
+        }
+        if (!needPlaces && !needRates && trials.isEmpty()) return null;
+        return new SearchEvidence(needPlaces ? search.getAttractions() : null,
+                needRates ? search.getHotels() : null, trials.isEmpty() ? null : trials);
+    }
+
+    @Value
+    private static class SearchEvidence implements JsonShape.NonNull {
+        private List<Attraction> attractions;
+        private List<HotelOffer> hotels;
+        private List<TripEvaluation> trials;
     }
 }

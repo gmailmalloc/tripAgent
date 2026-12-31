@@ -44,6 +44,11 @@ public class CompletionChunk {
     public static class Usage {
         private int promptTokens;
         private int completionTokens;
+
+        /**
+         * 网关未提供推理用量时保留空值，不能当成零。该数已经包含在输出总数里。
+         */
+        private Integer reasoningTokens;
     }
 
     /**

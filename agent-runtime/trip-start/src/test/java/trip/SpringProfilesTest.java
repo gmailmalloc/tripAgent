@@ -115,6 +115,7 @@ class SpringProfilesTest {
 
     @Test void overridesBindToRealApplicationBeans() {
         try (ConfigurableApplicationContext ctx = boot("--spring.profiles.active=test", "--TRIP_TEST_MODEL=demo",
+                "--TRIP_TEST_INTENT_MODEL=fast", "--TRIP_TEST_INTENT_INITIAL_OUTPUT=1200",
                 "--TRIP_TEST_BASE_URL=http://localhost:9888/mock/v1", "--TRIP_TEST_API_KEY=temporary",
                 "--TRIP_TEST_DB_PATH="+home.resolve("custom.db"), "--trip.context.tokens=24000",
                 "--trip.output.tokens=4096", "--trip.port=9010", "--trip.llm.connect-timeout=750ms",
@@ -128,6 +129,9 @@ class SpringProfilesTest {
             assertFalse(ctx.getBean(LlmMemoryGateway.class).isJsonMode());
             ModelConfig model = ctx.getBean(ModelConfig.class);
             assertEquals("demo",model.getModel());
+            assertEquals("fast", props.getLlm().getIntentModel());
+            assertEquals("demo", props.getLlm().getMemoryModel());
+            assertEquals(1200, props.getLlm().getIntentInitialOutput().intValue());
             assertEquals(model.getModel(),ctx.getBean(trip.application.port.ModelOptions.class).getModel());
             assertEquals("temporary",model.getKey());
             assertEquals("http://localhost:9888/mock/v1/chat/completions",model.getEndpoint().toString());
