@@ -6,6 +6,9 @@ import trip.OfflineBeans;
 import trip.TeachingScenario;
 import trip.client.dto.AgentSnapshot;
 import trip.domain.ticket.TicketAvailability;
+import trip.domain.hotel.HotelTier;
+import trip.domain.planning.TravelPolicy;
+import trip.domain.trip.Trip;
 import trip.domain.trip.TripChanges;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -16,7 +19,7 @@ class BookingAggregateTest {
     private final BookingQuote q = TeachingScenario.quote(initial);
 
     private Booking decide(Booking booking, String id, boolean approve) {
-        return booking.decide(OfflineBeans.policy(), s.getTrip(), s.getPlan(), s.getTicket(), new BookingDecision(id,approve));
+        return booking.decide(new BookingDecision(id, approve), () -> s.restoreTrip().bookableSnapshot(OfflineBeans.policy()));
     }
 
     @Test void aQuoteHasExactlyOneTerminalDecision() {
@@ -37,13 +40,46 @@ class BookingAggregateTest {
     @Test void wrongIdOrChangedItineraryCannotBeConfirmed() {
         Booking booking=Booking.restore(q,null);
         assertThrows(BizException.class,()->decide(booking,"other",true));
-        assertThrows(BizException.class,()->booking.decide(OfflineBeans.policy(), s.getTrip().update(
-                new TripChanges(null,null,null,4,null,null,null)),s.getPlan(),s.getTicket(),new BookingDecision(q.getQuoteId(),true)));
+        Trip changed = s.restoreTrip().update(new TripChanges(null, null, null, 4, null, null, null));
+        assertThrows(BizException.class, () -> booking.decide(new BookingDecision(q.getQuoteId(), true),
+                () -> changed.bookableSnapshot(OfflineBeans.policy())));
     }
+
     @Test void soldOutOrMissingEvidenceBlocksQuote() {
-        assertThrows(BizException.class,()->Booking.open(OfflineBeans.policy(), s.getTrip(),s.getPlan(),null,null,null));
-        TicketAvailability unavailable=new TicketAvailability(q.getProduct(),q.getDate(),"全天",2,false,100,false);
-        assertThrows(BizException.class,()->Booking.open(OfflineBeans.policy(), s.getTrip(),s.getPlan(),unavailable,null,null));
-        assertThrows(BizException.class,()->Booking.open(OfflineBeans.policy(), s.getTrip(),s.getPlan(),s.getTicket(),null,q));
+        Trip missing = s.restoreTrip().clearAvailability();
+        assertThrows(BizException.class, () -> missing.bookableSnapshot(OfflineBeans.policy()));
+        TicketAvailability unavailable = new TicketAvailability(q.getProduct(), q.getDate(), "全天", 2, false, 100, false);
+        assertThrows(BizException.class, () -> missing.recordAvailability(unavailable).bookableSnapshot(OfflineBeans.policy()));
+        assertThrows(BizException.class, () -> Booking.open(s.restoreTrip().bookableSnapshot(OfflineBeans.policy()),
+                OfflineBeans.policy().getQuoteSeconds(), null, q));
+    }
+
+    @Test
+    void sameVersionDifferentHotelRequiresNewQuote() {
+        TravelPolicy policy = OfflineBeans.policy();
+        Trip initial = s.restoreTrip();
+        Trip expanded = initial.update(new TripChanges(null, null, null, null, 1000, null, null));
+        Trip economy = expanded.evaluate(policy, HotelTier.ECONOMY);
+        Trip comfort = expanded.evaluate(policy, HotelTier.COMFORT);
+        assertEquals(economy.getVersion(), comfort.getVersion());
+        assertEquals(640, economy.getPlan().getTotalCny());
+        assertEquals(920, comfort.getPlan().getTotalCny());
+        Booking pending = Booking.open(economy.bookableSnapshot(policy), policy.getQuoteSeconds(), null, null);
+        BookingDecision yes = new BookingDecision(pending.getQuoteId(), true);
+        BizException rejected = assertThrows(BizException.class,
+                () -> pending.decide(yes, () -> comfort.bookableSnapshot(policy)));
+        assertEquals(409, rejected.getStatus());
+        assertEquals(640, pending.decide(yes, () -> economy.bookableSnapshot(policy)).getOrder().getTotalCny());
+    }
+
+    @Test
+    void cancellationAndWrongReferenceDoNotAskForPricing() {
+        Booking waiting = Booking.restore(q, null);
+        assertThrows(BizException.class, () -> waiting.decide(new BookingDecision("other", true),
+                () -> fail("无效报价不得触发复核")));
+        Booking declined = waiting.decide(new BookingDecision(q.getQuoteId(), false),
+                () -> fail("取消时不应检查价格或余票"));
+        assertEquals(OrderStatus.DECLINED, declined.getOrder().getStatus());
+        assertFalse(declined.isTripLocked());
     }
 }

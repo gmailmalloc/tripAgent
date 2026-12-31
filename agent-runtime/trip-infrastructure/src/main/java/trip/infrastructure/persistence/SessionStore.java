@@ -57,6 +57,11 @@ public class SessionStore extends SessionAssembly {
     private final SQLiteConfig options = new SQLiteConfig();
 
     /**
+     * 快照查询延迟开启读事务，从连接层禁止写入，不预占 SQLite 写锁。
+     */
+    private final SQLiteConfig readOptions = new SQLiteConfig();
+
+    /**
      * 启动时准备目录和连接参数，再在事务中确认数据库归属并建表。
      */
     @PostConstruct
@@ -65,7 +70,7 @@ public class SessionStore extends SessionAssembly {
         prepareDirectory(path);
         jdbcUrl = "jdbc:sqlite:" + path;
         configureConnections();
-        inTransaction(db -> {
+        inTransaction(options, db -> {
             createSchema(db);
             return null;
         });
@@ -87,10 +92,9 @@ public class SessionStore extends SessionAssembly {
         options.enforceForeignKeys(true);
         options.setBusyTimeout(settings.getBusyMs());
         options.setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);
-    }
-
-    private Connection open() throws SQLException {
-        return DriverManager.getConnection(jdbcUrl, options.toProperties());
+        readOptions.setBusyTimeout(settings.getBusyMs());
+        readOptions.setReadOnly(true);
+        readOptions.setTransactionMode(SQLiteConfig.TransactionMode.DEFERRED);
     }
 
     @FunctionalInterface
@@ -101,8 +105,8 @@ public class SessionStore extends SessionAssembly {
     /**
      * 一次回调使用一条连接，成功后统一提交。失败时先回滚，再将仓储包装的异常还原为 SQL 异常。
      */
-    private <T> T inTransaction(SqlWork<T> work) throws SQLException {
-        try (Connection db = open()) {
+    private <T> T inTransaction(SQLiteConfig config, SqlWork<T> work) throws SQLException {
+        try (Connection db = DriverManager.getConnection(jdbcUrl, config.toProperties())) {
             db.setAutoCommit(false);
             try {
                 T result = work.apply(db);
@@ -127,21 +131,20 @@ public class SessionStore extends SessionAssembly {
         }
     }
 
+    @Override
+    protected <T> T readSnapshot(Work<T> work) throws SQLException {
+        return inTransaction(readOptions, db -> work.apply(new SQLiteChatSessionRepository(db),
+                new SQLiteTripRepository(db, policy), new SQLiteBookingRepository(db)));
+    }
+
     /**
-     * 为一次本地事务创建三个仓储，共享连接与变更记录。
-     * 应用层完成读写后，由 {@link AggregateChanges#finish} 统一核对聚合引用和版本，全部通过才提交。
+     * 写操作共享一条连接。应用层显式协调关联校验和会话版本，JDBC 只负责事务与各仓储的 SQL。
      */
     @Override
     public <T> T transactional(Work<T> work) throws SQLException {
-        return inTransaction(db -> {
-            AggregateChanges changes = new AggregateChanges(policy);
-            SQLiteChatSessionRepository sessions = new SQLiteChatSessionRepository(db, changes);
-            SQLiteTripRepository trips = new SQLiteTripRepository(db, changes, policy);
-            SQLiteBookingRepository bookings = new SQLiteBookingRepository(db, changes);
-            T result = work.apply(sessions, trips, bookings);
-            changes.finish(sessions, trips, bookings);
-            return result;
-        });
+        return inTransaction(options, db -> AggregateChanges.execute(policy, work,
+                new SQLiteChatSessionRepository(db), new SQLiteTripRepository(db, policy),
+                new SQLiteBookingRepository(db)));
     }
 
     /**
@@ -151,7 +154,8 @@ public class SessionStore extends SessionAssembly {
     public List<Summary> summaries() throws SQLException {
         List<Summary> result = new ArrayList<>();
         String sql = "SELECT id,title,updated_at,version FROM sessions ORDER BY updated_at DESC";
-        try (Connection db = open(); Statement query = db.createStatement(); ResultSet rows = query.executeQuery(sql)) {
+        try (Connection db = DriverManager.getConnection(jdbcUrl, readOptions.toProperties());
+             Statement query = db.createStatement(); ResultSet rows = query.executeQuery(sql)) {
             while (rows.next()) {
                 result.add(new Summary(rows.getString("id"), rows.getString("title"),
                         rows.getDouble("updated_at"), rows.getLong("version")));

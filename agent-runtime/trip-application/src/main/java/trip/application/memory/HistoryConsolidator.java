@@ -8,7 +8,6 @@ import trip.application.memory.MemoryContextProjector.View;
 import trip.client.dto.AgentSnapshot.HistoryMessage;
 import trip.client.dto.ConversationSummary;
 import trip.client.json.Json;
-import trip.domain.conversation.PreferenceService;
 import trip.domain.memory.MemoryPatch;
 import trip.domain.memory.MemorySnapshot;
 
@@ -141,7 +140,7 @@ public final class HistoryConsolidator {
         ExtractionBatch batch = nextBatch(remaining, summary.isRetryPending());
         for (int attempt = 0; attempt < policy.attempts(); attempt++) {
             try {
-                MemorySnapshot memory = extractMemory(summary.getMemory(), batch);
+                MemorySnapshot memory = extractMemory(summary, batch);
                 remaining.keySet().removeAll(batch.getSources().keySet());
                 return summary.advance(coveredPrefix(remaining, end), memory);
             } catch (InterruptedException interrupted) {
@@ -160,11 +159,11 @@ public final class HistoryConsolidator {
     /**
      * 选取窗口可容纳的有效偏好，调用模型生成变更，再用本批原文校验并应用。
      */
-    private MemorySnapshot extractMemory(MemorySnapshot memory, ExtractionBatch batch) throws Exception {
-        List<View> views = MemoryContextProjector.project(memory, policy.contextLimit(batch.getHint() != null, budget),
+    private MemorySnapshot extractMemory(ConversationSummary summary, ExtractionBatch batch) throws Exception {
+        List<View> views = MemoryContextProjector.project(summary.getMemory(), policy.contextLimit(batch.getHint() != null, budget),
                 budget::estimateTokenCountInText);
         MemoryPatch patch = gateway.extract(batch.getSources(), views, batch.getHint(), resources);
-        return PreferenceService.apply(memory, patch, batch.getSources(), true);
+        return summary.consolidatePreferences(patch, batch.getSources());
     }
 
     /**

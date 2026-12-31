@@ -112,13 +112,25 @@ public class AgentSnapshot {
             restaurants = restaurants == null ? Collections.emptyList() : copy(restaurants);
             messages = messages == null ? Collections.emptyList() : copy(messages);
             summary = summaryForHistory(summary, messages.size());
-            this.trip = trip;
+            this.trip = trip.itinerary();
             this.plan = plan;
             this.ticket = ticket;
             this.order = order;
             this.messages = messages;
             this.summary = summary;
             this.restaurants = restaurants;
+        }
+
+        /**
+         * 传输层仍沿用独立字段，应用层从这里取回完整聚合。
+         */
+        public Trip restoreTrip() {
+            return Trip.restore(trip, plan, ticket, restaurants);
+        }
+
+        public static State from(Trip trip, BookingOrder order, List<HistoryMessage> messages,
+                                 ConversationSummary summary) {
+            return new State(trip, trip.getPlan(), trip.getTicket(), order, messages, summary, trip.getRestaurants());
         }
 
         /**

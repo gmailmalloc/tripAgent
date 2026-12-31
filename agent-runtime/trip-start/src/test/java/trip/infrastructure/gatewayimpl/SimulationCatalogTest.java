@@ -43,16 +43,17 @@ class SimulationCatalogTest {
         assertEquals(380,plan.getHotelCny());
         assertEquals(150,plan.getTicketCny());
         long start = Instant.now().getEpochSecond();
-        Booking booking = Booking.open(policy,trip,plan,ticket,null,null);
+        Trip ready = Trip.restore(trip, plan, ticket, null);
+        Booking booking = Booking.open(ready.bookableSnapshot(policy), policy.getQuoteSeconds(), null, null);
         assertEquals(530,booking.getQuote().getTotalCny());
         assertTrue(booking.getQuote().getExpiresAt() >= start + 90);
         assertTrue(booking.getQuote().getExpiresAt() <= Instant.now().getEpochSecond() + 90);
         BookingDecision yes = new BookingDecision(booking.getQuoteId(),true);
-        assertEquals(530,booking.decide(policy,trip,plan,ticket,yes).getOrder().getTotalCny());
+        assertEquals(530,booking.decide(yes, () -> ready.bookableSnapshot(policy)).getOrder().getTotalCny());
         TravelPolicy changed = SimulationCatalog.parse(defaults).getPolicy();
-        assertThrows(BizException.class, () -> booking.decide(changed,trip,plan,ticket,yes));
-        assertFalse(booking.decide(changed,trip,plan,ticket,
-                new BookingDecision(booking.getQuoteId(),false)).isTripLocked());
+        assertThrows(BizException.class, () -> booking.decide(yes, () -> ready.bookableSnapshot(changed)));
+        assertFalse(booking.decide(new BookingDecision(booking.getQuoteId(), false),
+                () -> ready.bookableSnapshot(changed)).isTripLocked());
     }
 
     @Test void stockMatchesExactProductAndFallsBackToItemThenCapacity() {

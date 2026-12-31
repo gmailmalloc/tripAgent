@@ -9,7 +9,6 @@ import trip.application.routing.ExecutionDecision;
 import trip.application.tool.ToolExecutorFactory;
 import trip.client.api.ToolContract;
 import trip.domain.hotel.HotelTier;
-import trip.domain.planning.TripEvaluationService;
 
 import java.util.*;
 
@@ -73,7 +72,7 @@ public class WorkflowExecutor {
         if (tier == null) {
             tier = context.getPlan() == null ? context.getPolicy().defaultTier() : context.getPlan().getHotelTier();
         }
-        context.usePlan(context.getTrip(), TripEvaluationService.evaluate(context.getPolicy(), context.getTrip(), tier));
+        context.evaluate(context.getTrip(), tier);
         return queries.price(context);
     }
 

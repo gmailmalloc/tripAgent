@@ -1,11 +1,15 @@
 package trip.domain.conversation;
 
 import trip.BizException;
+import trip.domain.memory.MemoryFact;
+import trip.domain.memory.MemoryPatch;
 import trip.domain.memory.MemorySnapshot;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -87,6 +91,14 @@ public final class ChatSession {
     }
 
     /**
+     * 已关联的行程或审批结果被单独修改时，让依赖旧会话版本的请求和检查点失效。
+     * 用户未发送消息，保留历史、标题和最后对话时间。
+     */
+    public ChatSession linkedStateChanged() {
+        return withHeader(id, title, Math.incrementExact(version), updatedAt);
+    }
+
+    /**
      * 更新行程和报价引用，引用未变时直接复用当前会话。
      */
     public ChatSession withReferences(String nextTripId, String nextQuoteId) {
@@ -101,12 +113,25 @@ public final class ChatSession {
     public ChatSession appendTurn(Message user, Message assistant, String tripTitle, List<HistoryMessage> nextHistory,
                                   Summary nextSummary, String nextTripId, String nextQuoteId) {
         validateTurn(user, assistant);
+        Summary accepted = acceptPreferences(nextSummary, nextHistory);
         List<Message> updated = new ArrayList<>(messages);
         updated.add(user);
         updated.add(assistant);
         String nextTitle = tripTitle == null ? fallbackTitle(user.getContent()) : tripTitle;
         return new ChatSession(id, nextTitle, assistant.getAt(), Math.incrementExact(version), updated,
-                nextHistory, nextSummary, nextTripId, nextQuoteId);
+                nextHistory, accepted, nextTripId, nextQuoteId);
+    }
+
+    /**
+     * 仅在完整问答提交时接纳本轮偏好。模型可以提出多批变更，提交不能倒退摘要进度或覆盖新事实。
+     * 撤回也必须保留原编号，避免迟到的历史摘要重新激活旧偏好。
+     */
+    private Summary acceptPreferences(Summary candidate, List<HistoryMessage> nextHistory) {
+        if (candidate == null || nextHistory == null || candidate.getCoveredMessages() < summary.getCoveredMessages()
+                || candidate.getCoveredMessages() > nextHistory.size())
+            throw new BizException(409, "会话摘要与历史消息不匹配。");
+        summary.requireCurrentFacts(candidate.getMemory());
+        return candidate;
     }
 
     private void validateTurn(Message user, Message assistant) {
@@ -158,6 +183,23 @@ public final class ChatSession {
         public String getContent() { return content; }
         public double getAt() { return at; }
         public List<Step> getSteps() { return steps; }
+
+        /**
+         * 同一段回复在不同时间或按不同步骤生成时，对应不同的展示消息。
+         */
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof Message)) return false;
+            Message that = (Message) other;
+            return Double.compare(at, that.at) == 0 && Objects.equals(role, that.role)
+                    && Objects.equals(content, that.content) && steps.equals(that.steps);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(role, content, at, steps);
+        }
     }
 
     /**
@@ -210,6 +252,23 @@ public final class ChatSession {
 
         public String getRole() { return role; }
         public String getContent() { return content; }
+
+        /**
+         * 相同原文如果采用不同的记忆提取策略，后续处理也不同，因此要比较 skipMemory。
+         */
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof HistoryMessage)) return false;
+            HistoryMessage that = (HistoryMessage) other;
+            return skipMemory == that.skipMemory && Objects.equals(role, that.role)
+                    && Objects.equals(content, that.content);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(role, content, skipMemory);
+        }
     }
 
     /**
@@ -245,6 +304,48 @@ public final class ChatSession {
             this.memory.getFacts().forEach(fact -> {
                 if (!ids.add(fact.getId())) throw new BizException("同一会话中存在重复的记忆标识。");
             });
+        }
+
+        /**
+         * 仅以当前用户原文为依据提出偏好变更。路由尚未接受时，原摘要及聚合版本保持不变。
+         */
+        public MemorySnapshot proposePreferences(MemoryPatch patch, String text, int source) {
+            return PreferenceService.apply(memory, patch, Collections.singletonMap(source, text), false);
+        }
+
+        /**
+         * 对退出窗口的用户消息按原序号补提偏好，旧证据不能覆盖更新或撤回后的事实。
+         */
+        public MemorySnapshot consolidatePreferences(MemoryPatch patch, Map<Integer, String> sources) {
+            return PreferenceService.apply(memory, patch, sources, true);
+        }
+
+        /**
+         * 保留撤回记录。只有主体、主题与编号一致且版本向前推进的变更才可接纳。
+         */
+        private void requireCurrentFacts(MemorySnapshot next) {
+            if (memory.equals(next)) return;
+            if (next.getVersion() <= memory.getVersion()) throw new BizException(409, "偏好版本已变化。");
+            Map<String, MemoryFact> byId = new HashMap<>();
+            for (MemoryFact fact : next.getFacts()) byId.put(fact.getId(), fact);
+            for (MemoryFact fact : memory.getFacts()) fact.requireSuccessor(byId.get(fact.getId()));
+        }
+
+        /**
+         * 首次失败标记待重试，再次失败时推迟到指定的历史位置。期间保留上次成功的偏好和游标。
+         */
+        public Summary retry(int end, int delay) {
+            return new Summary(coveredMessages, memory, true, retryPending ? Math.addExact(end, delay) : 0);
+        }
+
+        /**
+         * 推进摘要时一并接纳偏好。仅修改当前偏好时，保留尚未完成的历史提取任务。
+         */
+        public Summary advance(int through, MemorySnapshot next) {
+            if (through < coveredMessages) throw new BizException(409, "摘要进度不能回退。");
+            requireCurrentFacts(next);
+            boolean sameCursor = through == coveredMessages;
+            return new Summary(through, next, sameCursor && retryPending, sameCursor ? deferUntilMessage : 0);
         }
 
         private static Summary empty() {

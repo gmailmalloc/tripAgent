@@ -3,13 +3,10 @@ package trip.application.intent;
 import org.springframework.stereotype.Component;
 import trip.BizException;
 import trip.application.agent.AgentContext;
-import trip.domain.conversation.PreferenceService;
 import trip.domain.memory.MemoryPatch;
 import trip.domain.memory.MemorySnapshot;
 import trip.domain.trip.Trip;
 import trip.domain.trip.TripChanges;
-
-import java.util.Map;
 
 import static trip.application.intent.IntentProposal.Type.*;
 
@@ -84,7 +81,7 @@ public class IntentValidator {
         }
         if (!canEditTrip(type) && type != UPDATE_PREFERENCE && type != RECOMMEND_FOOD)
             throw new BizException("只读请求不能修改偏好。");
-        return PreferenceService.apply(memory, new MemoryPatch(request.getMemoryOperations()),
-                Map.of(state.getHistory().size() + 1, text), false);
+        return state.getSummary().proposePreferences(new MemoryPatch(request.getMemoryOperations()),
+                text, state.getHistory().size() + 1);
     }
 }

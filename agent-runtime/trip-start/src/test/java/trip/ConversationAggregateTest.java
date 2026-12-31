@@ -8,11 +8,15 @@ import trip.client.dto.ExecutionStep;
 import trip.client.json.Json;
 import trip.domain.conversation.ChatSession;
 import trip.domain.memory.MemoryFact;
+import trip.domain.memory.MemoryOperation;
+import trip.domain.memory.MemoryPatch;
 import trip.domain.memory.MemorySnapshot;
 import trip.domain.trip.Trip;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -20,6 +24,42 @@ import static org.junit.jupiter.api.Assertions.*;
 import static trip.Wire.*;
 
 class ConversationAggregateTest {
+    @Test
+    void displayMessagesCompareRoleContentTimestampAndOrderedSteps() {
+        ChatSession.Step query = new ChatSession.Step("查票", Collections.singletonList("check_tickets"), "可售");
+        ChatSession.Step price = new ChatSession.Step("试算", null, "640 元");
+        List<ChatSession.Step> steps = Arrays.asList(query, price);
+        ChatSession.Message message = new ChatSession.Message("assistant", "已核实", 2.5, steps);
+        ChatSession.Message copy = new ChatSession.Message("assistant", "已核实", 2.5, Arrays.asList(
+                new ChatSession.Step("查票", Collections.singletonList("check_tickets"), "可售"),
+                new ChatSession.Step("试算", null, "640 元")));
+
+        assertEquals(message, copy);
+        assertEquals(copy, message);
+        assertEquals(message.hashCode(), copy.hashCode());
+        assertTrue(new HashSet<>(Collections.singleton(message)).contains(copy));
+        assertNotEquals(message, new ChatSession.Message("user", "已核实", 2.5, steps));
+        assertNotEquals(message, new ChatSession.Message("assistant", "未核实", 2.5, steps));
+        assertNotEquals(message, new ChatSession.Message("assistant", "已核实", 2.6, steps));
+        assertNotEquals(message, new ChatSession.Message("assistant", "已核实", 2.5, Arrays.asList(price, query)));
+        assertEquals(new ChatSession.Message("user", "杭州", 1, null),
+                new ChatSession.Message("user", "杭州", 1, Collections.emptyList()));
+    }
+
+    @Test
+    void historyMessagesIncludeTheMemoryExtractionFlagInTheirValue() {
+        ChatSession.HistoryMessage message = new ChatSession.HistoryMessage("human", "杭州");
+        ChatSession.HistoryMessage copy = new ChatSession.HistoryMessage("human", "杭州", false);
+        assertEquals(message, copy);
+        assertEquals(copy, message);
+        assertEquals(message.hashCode(), copy.hashCode());
+        assertTrue(new HashSet<>(Collections.singleton(message)).contains(copy));
+        assertNotEquals(message, new ChatSession.HistoryMessage("ai", "杭州"));
+        assertNotEquals(message, new ChatSession.HistoryMessage("human", "苏州"));
+        assertNotEquals(message, new ChatSession.HistoryMessage("human", "杭州", true));
+        assertNotEquals(message, new ChatSession.Message("human", "杭州", 1, null));
+    }
+
     @Test void appendPreservesViewsAndVersionWithNoOtherAggregatePayload() {
         ChatSession root = ChatSession.create("talk-1", 2.0);
         trip.client.dto.ChatSession view = trip.client.dto.ChatSession.from(root, AgentSnapshot.empty(), null, 4, 7);
@@ -54,6 +94,8 @@ class ConversationAggregateTest {
             assertFalse(row.containsKey(key), key);
         }
         ChatSession saved = Json.read(json(row), ChatSession.class);
+        assertEquals(projected.getMessages(), saved.getMessages());
+        assertEquals(projected.getHistory(), saved.getHistory());
         assertEquals("trip-1", saved.getTripId());
         assertEquals("booking-1", saved.getQuoteId());
         assertEquals(2, saved.getSummary().getCoveredMessages());
@@ -68,4 +110,36 @@ class ConversationAggregateTest {
         assertEquals(4.5, restored.getUpdatedAt());
     }
 
+
+    @Test
+    void aNewerSummaryCannotEraseOrResurrectWithdrawnPreferences() {
+        ChatSession root = ChatSession.create("session", 0);
+        String text = "妈妈喜欢清淡";
+        MemoryOperation add = new MemoryOperation(MemoryOperation.Action.ADD, "妈妈", "口味", "清淡",
+                null, null, text, 1);
+        MemorySnapshot initial = root.getSummary().proposePreferences(
+                new MemoryPatch(Collections.singletonList(add)), text, 1);
+        assertTrue(root.getSummary().getMemory().getFacts().isEmpty());
+        ChatSession first = append(root, text, initial);
+        MemoryFact original = initial.getFacts().get(0);
+        MemoryOperation delete = new MemoryOperation(MemoryOperation.Action.DELETE, null, null, null,
+                original.getId(), original.getVersion(), "忘掉", 3);
+        MemorySnapshot withdrawn = first.getSummary().proposePreferences(
+                new MemoryPatch(Collections.singletonList(delete)), "忘掉", 3);
+        ChatSession second = append(first, "忘掉", withdrawn);
+        assertFalse(second.getSummary().getMemory().getFacts().get(0).isActive());
+        assertThrows(BizException.class, () -> append(second, "继续", new MemorySnapshot(3, initial.getFacts())));
+        assertThrows(BizException.class, () -> append(second, "继续", new MemorySnapshot(3, Collections.emptyList())));
+        assertSame(withdrawn, second.getSummary().consolidatePreferences(
+                new MemoryPatch(Collections.singletonList(add)), Collections.singletonMap(1, text)));
+    }
+
+    private ChatSession append(ChatSession session, String text, MemorySnapshot facts) {
+        List<ChatSession.HistoryMessage> history = new ArrayList<>(session.getHistory());
+        history.add(new ChatSession.HistoryMessage("human", text));
+        history.add(new ChatSession.HistoryMessage("ai", "已处理"));
+        return session.appendTurn(new ChatSession.Message("user", text, 1, null),
+                new ChatSession.Message("assistant", "已处理", 2, null), null, history,
+                new ChatSession.Summary(0, facts, false, 0), null, null);
+    }
 }

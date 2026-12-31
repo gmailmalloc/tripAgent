@@ -96,7 +96,27 @@ prepare → intent → route ┬→ query / workflow / clarify → finish
 
 [ContextManager](trip-application/src/main/java/trip/application/agent/ContextManager.java) 负责上下文窗口，[HistoryConsolidator](trip-application/src/main/java/trip/application/memory/HistoryConsolidator.java) 处理旧消息。恢复时复用已保存的决定。尚未完成的只读批次可以重做，完整结果不重跑。主动断开 SSE 会取消当前回合。
 
-保留六个 COLA 模块和三个限界上下文。会话及偏好由 ChatSession 管理，景点与预算由 Trip 管理，报价与用户决定由 Booking 管理。SessionAssembly 协调三套独立仓储，在同一短事务内提交。Jackson 规则在 trip-client。网页代理、启动及数据库隔离见[根目录说明](../README.md)。
+## 领域模型与调用边界
+
+[领域模型树](../docs/domain-model.md) 按业务上下文分组，缩进表示对象的组成关系。以 `Trip` 为例，`DayPlan` 和 `TripEvaluation` 属于聚合内部，`HotelOffer` 和 `Attraction` 是查询返回的候选。会话摘要在领域层对应 `ChatSession.Summary`，在客户端对应 `ConversationSummary`。
+
+六个 COLA 模块保持原分层。三个限界上下文各有一个聚合，领域实体共四种，包含三个聚合根和一个偏好子实体。
+
+| 限界上下文 | 聚合根及身份 | 业务规则与边界 |
+| --- | --- | --- |
+| 会话与记忆 | [ChatSession](trip-domain/src/main/java/trip/domain/conversation/ChatSession.java) · 会话编号 | 追加完整问答时接纳偏好。子实体 MemoryFact 用编号和版本延续身份，撤回后保留记录。对行程和预订只保存标识。 |
+| 旅行规划 | [Trip](trip-domain/src/main/java/trip/domain/trip/Trip.java) · 行程编号 | TripRequirement 合并条件。Trip 维护日程、试算、余票和饭店推荐。只有条件或日程改变才推进业务版本。 |
+| 预订交易 | [Booking](trip-domain/src/main/java/trip/domain/booking/Booking.java) · 报价编号 | 报价冻结后只能确认或取消一次。BookingQuote 是冻结的条款，BookingOrder 是处理结果，二者共用报价编号。 |
+
+**会话中的两种消息**都按属性判断相等。`ChatSession.Message` 比较角色、正文、时间和有序执行步骤，`ChatSession.HistoryMessage` 比较角色、正文和 `skipMemory` 标记。[ConversationAggregateTest](trip-start/src/test/java/trip/ConversationAggregateTest.java) 验证两种消息经过 JSON 存取后仍按值相等，并能在 `HashSet` 中按值查找。
+
+**从第 10 轮看跨上下文依赖**。同一行程从经济型换回舒适型时，行程编号与业务版本都可以不变，金额却从 640 元变为 920 元。旅行规划通过 [BookableTripSnapshot](trip-domain/src/main/java/trip/domain/planning/contract/BookableTripSnapshot.java) 发布核实后的条件和价格。预订只依赖这一份契约。确认时先核对编号和有效期，再按当前规则重新取得快照，逐项比较原报价。取消不触发重新试算。饭店推荐不改变报价。
+
+**从第 11 至 13 轮看偏好变更**。当前原文和历史提取分别经过 ChatSession.Summary 的 proposePreferences 和 consolidatePreferences。PreferenceService 只在会话上下文内部按原文和版本校验变更。ChatSession.appendTurn 在接受整轮结果时检查偏好身份、版本和撤回记录。规划只使用经筛选的偏好。
+
+**从第 18 轮看事务边界**。模型与供应商调用在事务外完成。SessionAssembly 使用只读快照加载会话，写入时只保存变更的聚合。[AggregateChanges](trip-application/src/main/java/trip/application/service/AggregateChanges.java) 在提交前检查锁定方案与报价关联。单独修改已关联的聚合会推进会话版本，联合提交只推进一次。如任一写入失败，问答、行程和订单一并回滚。
+
+仓储按聚合写入。TripRepository.StoredTrip 只附加仓储版本，保护同一业务版本下更新的试算、余票和推荐。trip-client 继续按原协议平铺出行条件，试算、余票与推荐仍分别使用 `plan`、`ticket` 和 `restaurants`。SQLite 表和图检查点版本保持不变。启动和数据库配置见[根目录说明](../README.md)。
 
 ## 哪些判断交给模型
 
@@ -114,7 +134,7 @@ prepare → intent → route ┬→ query / workflow / clarify → finish
 
 [ChangeAuthorization](trip-application/src/main/java/trip/application/intent/ChangeAuthorization.java) 逐项比对新旧行程，检查本轮原文片段、授权范围和规范值。缺少依据、同一字段多次授权、KEEP 或 DENY 与请求冲突时，先要求模型修正，仍不合规则澄清。模型负责理解否定、相对日期与口语数字。Java 能检查原文和结构一致性，无法独立证明语义理解正确。报价申请只生成待确认报价，确认或取消必须由用户通过独立接口提交。
 
-纯查询由路由写入历史标记。需要回顾偏好时，queries 中的 PREFERENCES 会触发待处理历史的提取。旧消息缺少标记时按待处理消息读取。升级前尚未完成的检查点缺少新版授权证据，需要放弃旧草稿、重发该轮，已完成的对话可继续使用。
+纯查询由路由写入历史标记。需要回顾偏好时，queries 中的 PREFERENCES 会触发待处理历史的提取。旧消息缺少标记时按待处理消息读取。本次领域重构保留了检查点结构版本。如果更早的草稿因结构版本不兼容而无法恢复，请放弃该草稿并重新发送这一轮。已完成的对话可继续使用。
 
 ## 在不改 Java 的情况下做实验
 

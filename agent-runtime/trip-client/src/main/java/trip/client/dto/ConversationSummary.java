@@ -27,19 +27,13 @@ public final class ConversationSummary extends Summary {
         return new ConversationSummary(offset, MemorySnapshot.EMPTY, false, 0);
     }
 
-    /**
-     * 首次失败标记待重试，再次失败时推迟到指定的历史位置。期间保留上次成功的偏好和游标。
-     */
+    @Override
     public ConversationSummary retry(int end, int delay) {
-        return new ConversationSummary(getCoveredMessages(), getMemory(), true, isRetryPending() ? Math.addExact(end, delay) : 0);
+        return from(super.retry(end, delay));
     }
 
-    /**
-     * 处理范围向前推进后清除重试标记。仅更新偏好且游标未变时，保留原有重试进度。
-     */
+    @Override
     public ConversationSummary advance(int through, MemorySnapshot next) {
-        boolean sameCursor = through == getCoveredMessages();
-        return new ConversationSummary(through, next, sameCursor && isRetryPending(),
-                sameCursor ? getDeferUntilMessage() : 0);
+        return from(super.advance(through, next));
     }
 }

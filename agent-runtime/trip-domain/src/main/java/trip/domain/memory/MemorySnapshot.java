@@ -4,7 +4,9 @@ import lombok.Value;
 import trip.domain.shared.Immutable;
 
 import java.beans.ConstructorProperties;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -29,5 +31,15 @@ public class MemorySnapshot {
         facts = Immutable.list(facts == null ? Collections.emptyList() : facts);
         this.version = version;
         this.facts = facts;
+    }
+
+    /**
+     * 在当前业务支持的选项中，按证据来源选出最近声明且仍有效的偏好。
+     */
+    public String latestMatchingValue(Collection<String> supported) {
+        return facts.stream().filter(MemoryFact::isActive)
+                .filter(fact -> supported.contains(fact.getValue()))
+                .max(Comparator.comparingInt(MemoryFact::getSource))
+                .map(MemoryFact::getValue).orElse(null);
     }
 }

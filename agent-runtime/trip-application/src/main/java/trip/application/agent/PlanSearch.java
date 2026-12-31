@@ -78,7 +78,7 @@ public final class PlanSearch {
     public void select(AgentContext state) {
         for (TripEvaluation trial : trials) {
             if (trial.isFeasible() && trial.getVersion()==state.getTrip().getVersion()) {
-                state.usePlan(state.getTrip(), trial);
+                state.evaluate(state.getTrip(), trial.getHotelTier());
                 return;
             }
         }

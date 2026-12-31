@@ -31,7 +31,8 @@ public final class TeachingScenario {
 
     public static BookingQuote quote(AgentSnapshot input) {
         AgentSnapshot.State s = input.getState();
-        return Booking.open(OfflineBeans.policy(), s.getTrip(),s.getPlan(),s.getTicket(),s.getOrder(),input.getPending()).getQuote();
+        return Booking.open(s.restoreTrip().bookableSnapshot(OfflineBeans.policy()),
+                OfflineBeans.policy().getQuoteSeconds(), s.getOrder(), input.getPending()).getQuote();
     }
 
     static AgentResult play(AgentSnapshot input, HangzhouRecording.Turn turn) throws Exception {

@@ -2,7 +2,6 @@ package trip.application.agent;
 
 import lombok.Getter;
 import lombok.Value;
-import trip.BizException;
 import trip.application.intent.ValidatedIntent;
 import trip.application.memory.MemoryCoverage;
 import trip.application.routing.ExecutionDecision;
@@ -14,7 +13,6 @@ import trip.domain.dining.Restaurant;
 import trip.domain.hotel.HotelTier;
 import trip.domain.planning.TravelPolicy;
 import trip.domain.planning.TripEvaluation;
-import trip.domain.planning.TripEvaluationService;
 import trip.domain.ticket.TicketAvailability;
 import trip.domain.trip.Trip;
 
@@ -62,23 +60,9 @@ public final class AgentContext {
     @Getter
     private Trip trip;
 
-    /**
-     * 当前采用的试算结果。可行性和费用由领域规则计算。
-     */
-    @Getter
-    private TripEvaluation plan;
-
-    /**
-     * 与当前行程匹配的余票查询结果。行程条件变化导致不匹配时清空。
-     */
-    @Getter
-    private TicketAvailability ticket;
-
-    /**
-     * 保留给用户查看的饭店推荐，目的地或偏好变化时清空。
-     */
-    @Getter
-    private List<Restaurant> restaurants;
+    public TripEvaluation getPlan() { return trip.getPlan(); }
+    public TicketAvailability getTicket() { return trip.getTicket(); }
+    public List<Restaurant> getRestaurants() { return trip.getRestaurants(); }
 
     /**
      * 已处理的模拟预订结果，订单锁定期间不可继续编辑行程。
@@ -127,10 +111,7 @@ public final class AgentContext {
         this.emit = emit;
         this.resources = resources;
         AgentSnapshot.State state = snapshot.getState();
-        trip = state.getTrip();
-        plan = state.getPlan();
-        ticket = state.getTicket();
-        restaurants = state.getRestaurants();
+        trip = state.restoreTrip();
         order = state.getOrder();
         pending = snapshot.getPending();
         summary = state.getSummary();
@@ -144,13 +125,13 @@ public final class AgentContext {
         if (execution != null) throw new IllegalStateException("一轮只能路由一次");
         execution = decision;
         ValidatedIntent intent = decision.getIntent();
-        if (decision.getAllowedTools().contains(ToolContract.FIND_RESTAURANTS)) restaurants = List.of();
+        if (decision.getAllowedTools().contains(ToolContract.FIND_RESTAURANTS)) recommend(Collections.emptyList());
         if (mustKeepCurrentTrip(intent)) return;
 
         applyCandidate(intent.getCandidate());
         if (!intent.getMemory().equals(summary.getMemory())) {
             summary = summary.advance(summary.getCoveredMessages(), intent.getMemory());
-            restaurants = List.of();
+            recommend(Collections.emptyList());
         }
     }
 
@@ -163,13 +144,13 @@ public final class AgentContext {
     }
 
     /**
-     * 行程发生变化时沿用已有住宿档次重新试算。尚无日程时清空原试算。
+     * 从意图取出候选条件。预订负责锁定规则，行程负责重算和处理旧余票。
      */
     private void applyCandidate(Trip candidate) {
-        if (candidate.equals(trip)) return;
-        if (!Objects.equals(trip.getDestination(), candidate.getDestination())) restaurants = List.of();
-        HotelTier tier = plan == null ? null : plan.getHotelTier();
-        usePlan(candidate, candidate.getSchedule().isEmpty() ? null : TripEvaluationService.evaluate(policy, candidate, tier));
+        if (trip.sameRevision(candidate)) return;
+        requireEditable();
+        trip = trip.adopt(candidate, policy);
+        order = null;
     }
 
     public List<AgentSnapshot.HistoryMessage> getHistory() { return Collections.unmodifiableList(history); }
@@ -186,9 +167,7 @@ public final class AgentContext {
     public String diningPreference() {
         if (execution != null && execution.getIntent().getRequest().getDiningPreference() != null)
             return execution.getIntent().getRequest().getDiningPreference();
-        return summary.getMemory().getFacts().stream().filter(f -> f.isActive())
-                .filter(f -> policy.getDiningOptions().contains(f.getValue()))
-                .max(Comparator.comparingInt(f -> f.getSource())).map(f -> f.getValue()).orElse(null);
+        return summary.getMemory().latestMatchingValue(policy.getDiningOptions());
     }
 
     /**
@@ -207,35 +186,32 @@ public final class AgentContext {
      * 写入行程前检查待确认报价和已锁定的订单，防止预订依据发生变化。
      */
     public void requireEditable() {
-        if (pending != null || BookingOrder.locked(order)) throw new BizException("当前预订锁定了行程。");
+        Booking.requireEditable(pending, order);
     }
 
     /**
-     * 一起替换行程和试算结果，失效的余票及旧订单不再沿用。
+     * 试算与最终采纳均由行程聚合按档次重新计价。应用层不接收外部传入的成交金额。
      */
-    public void usePlan(Trip next, TripEvaluation evaluation) {
+    public TripEvaluation evaluate(Trip candidate, HotelTier tier) {
         requireEditable();
-        if (ticket != null && !ticket.matches(next)) ticket = null;
-        trip = next;
-        plan = evaluation;
+        trip = trip.evaluateCandidate(candidate, policy, tier);
         order = null;
+        return trip.getPlan();
     }
 
-    /**
-     * 仅接受与当前行程匹配的余票查询结果，已预订的凭证不能用于再次报价。
-     */
     public void rememberTicket(TicketAvailability result) {
-        if (!result.matches(trip) || result.isReserved()) throw new BizException("余票与当前行程不匹配。");
-        ticket = result;
+        trip = trip.recordAvailability(result);
     }
 
-    public void recommend(List<Restaurant> candidates) { restaurants = List.copyOf(candidates); }
+    public void recommend(List<Restaurant> candidates) {
+        trip = trip.recommend(candidates);
+    }
 
     /**
      * 按当前方案和余票生成待确认报价，等待用户作出预订决定。
      */
     public void preview() {
-        pending = Booking.open(policy, trip, plan, ticket, order, pending).getPending();
+        pending = Booking.open(trip.bookableSnapshot(policy), policy.getQuoteSeconds(), order, pending).getPending();
         order = null;
     }
 
@@ -243,7 +219,7 @@ public final class AgentContext {
      * 把明确的确认或取消指令交给预订聚合，再同步订单与报价状态。
      */
     public void decide(BookingDecision decision) {
-        Booking booking = Booking.restore(pending, order).decide(policy, trip, plan, ticket, decision);
+        Booking booking = Booking.restore(pending, order).decide(decision, () -> trip.bookableSnapshot(policy));
         order = booking.getOrder();
         pending = booking.getPending();
     }
@@ -255,7 +231,7 @@ public final class AgentContext {
         boolean skip = skipMemoryExtraction(text);
         history.add(new AgentSnapshot.HistoryMessage("human", text, skip));
         history.add(new AgentSnapshot.HistoryMessage("ai", reply));
-        AgentSnapshot.State state = new AgentSnapshot.State(trip, plan, ticket, order, history, summary, restaurants);
+        AgentSnapshot.State state = AgentSnapshot.State.from(trip, order, history, summary);
         return new AgentResult(new AgentSnapshot(state, pending), reply, steps);
     }
 
@@ -296,7 +272,7 @@ public final class AgentContext {
     }
 
     public Image getImage() {
-        return new Image(trip, plan, ticket, restaurants, order, pending, summary, List.copyOf(steps),
+        return new Image(trip.itinerary(), getPlan(), getTicket(), getRestaurants(), order, pending, summary, List.copyOf(steps),
                 execution, tracker.getImage(), guard.getImage(), search.getImage());
     }
 
@@ -304,10 +280,7 @@ public final class AgentContext {
      * 在新建的工作副本上恢复中断时的决策、候选、缓存和停滞次数。
      */
     public void restore(Image saved) {
-        trip = saved.getTrip();
-        plan = saved.getPlan();
-        ticket = saved.getTicket();
-        restaurants = List.copyOf(saved.getRestaurants());
+        trip = Trip.restore(saved.getTrip(), saved.getPlan(), saved.getTicket(), saved.getRestaurants());
         order = saved.getOrder();
         pending = saved.getPending();
         summary = saved.getSummary();

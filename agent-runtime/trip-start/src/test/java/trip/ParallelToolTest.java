@@ -197,7 +197,11 @@ class ParallelToolTest {
             assertEquals("龙井虾仁", r.getCandidates().get(0).getSpecialty());
             assertEquals(List.of("name","specialty","flavor"),List.copyOf(fields(r.getCandidates().get(0)).keySet()));
         }
-        assertSame(before,c.getTrip());
+        assertSame(before.getRequirement(), c.getTrip().getRequirement());
+        assertSame(before.getSchedule(), c.getTrip().getSchedule());
+        assertEquals(before.itinerary(), c.getTrip().itinerary());
+        assertEquals(before.getTicket(), c.getTrip().getTicket());
+        assertEquals("龙井虾仁", c.getTrip().getRestaurants().get(0).getSpecialty());
         assertNull(c.getPlan());
         assertTrue(batch.get(2).isRejected());
         assertThrows(BizException.class,batch.get(2)::requireSuccess);

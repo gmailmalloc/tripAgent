@@ -1,18 +1,31 @@
 package trip.domain.trip;
 
+import lombok.Value;
+
 /**
- * 行程的业务版本只在旅行条件或日程变化时递增，仓储版本同时保护票务和试算。
+ * 仓储只写入完整行程聚合。业务版本跟随条件和日程，仓储版本还要保护试算、余票与推荐。
  */
 public interface TripRepository {
     /**
-     * 按行程标识加载旅行条件、试算、余票和推荐，以及下次写入所需的仓储版本。
+     * 在同一次读取中获取聚合及其乐观锁版本。版本只参与持久化，不进入报价和模型上下文。
      */
-    TripPlan find(String tripId);
+    @Value
+    class StoredTrip {
+        private Trip trip;
+        private long storageVersion;
+    }
+
+    StoredTrip load(String tripId);
+
+    default Trip find(String tripId) {
+        StoredTrip stored = load(tripId);
+        return stored == null ? null : stored.getTrip();
+    }
 
     /**
-     * 新增传 -1，已有行程传最后一次读取的仓储版本。
+     * 新增传 -1，更新传读取时的仓储版本。写入时同步核对会话归属。
      */
-    void save(String sessionId, TripPlan plan, long expectedVersion);
+    void save(String sessionId, Trip trip, long expectedVersion);
 
     void delete(String tripId, long expectedVersion);
 }

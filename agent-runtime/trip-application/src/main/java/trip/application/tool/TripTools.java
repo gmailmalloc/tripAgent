@@ -11,7 +11,6 @@ import trip.domain.gateway.TravelGateway;
 import trip.domain.hotel.HotelOffer;
 import trip.domain.hotel.HotelTier;
 import trip.domain.planning.TripEvaluation;
-import trip.domain.planning.TripEvaluationService;
 import trip.domain.ticket.TicketAvailability;
 import trip.domain.ticket.TicketQuery;
 import trip.domain.trip.*;
@@ -138,9 +137,7 @@ public final class TripTools {
 
         HotelTier tier = request.getHotelTier();
         if (candidate.getNights() > 0) validateHotel(tier, intent);
-        TripEvaluation result = TripEvaluationService.evaluate(context.getPolicy(), candidate, tier);
-        context.usePlan(candidate, result);
-        return result;
+        return context.evaluate(candidate, tier);
     }
 
     /**

@@ -3,7 +3,7 @@ package trip.application.memory;
 import org.junit.jupiter.api.Test;
 import trip.BizException;
 import trip.client.dto.AgentSnapshot;
-import trip.domain.conversation.PreferenceService;
+import trip.domain.conversation.ChatSession.Summary;
 import trip.domain.memory.*;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -20,7 +20,7 @@ class MemoryTest {
         return new AgentSnapshot(new AgentSnapshot.State(null,null,null,null,rows),null);
     }
     private MemorySnapshot apply(MemorySnapshot base,String text, int n,MemoryOperation... ops) {
-        return PreferenceService.apply(base,new MemoryPatch(List.of(ops)),Map.of(n,text),false);
+        return new Summary(0, base, false, 0).proposePreferences(new MemoryPatch(List.of(ops)), text, n);
     }
     private MemoryOperation add() {
         return new MemoryOperation(ADD,"我","兴趣","茶文化",null,null,LIKE,null);
@@ -37,7 +37,7 @@ class MemoryTest {
         MemorySnapshot removed=apply(next,"忘掉",5,del);
         assertFalse(removed.getFacts().get(0).isActive());
         assertTrue(MemoryContextProjector.project(removed,1000,String::length).isEmpty());
-        assertSame(removed,PreferenceService.apply(removed,new MemoryPatch(List.of(add())),Map.of(1,LIKE),true));
+        assertSame(removed,new Summary(0, removed, false, 0).consolidatePreferences(new MemoryPatch(List.of(add())), Map.of(1,LIKE)));
     }
     @Test void staleVersionCannotPartiallyOverwrite() {
         MemorySnapshot first=apply(MemorySnapshot.EMPTY,LIKE,1,add());
@@ -48,8 +48,8 @@ class MemoryTest {
     }
     @Test void refusesInventedEvidenceAndUnknownSources() {
         assertThrows(BizException.class,()->apply(MemorySnapshot.EMPTY,"你好",1,add()));
-        assertThrows(BizException.class,()->PreferenceService.apply(MemorySnapshot.EMPTY,
-                new MemoryPatch(List.of(add())), Map.of(1,LIKE,3,"你好"),true));
+        assertThrows(BizException.class,()->new Summary(0, MemorySnapshot.EMPTY, false, 0).consolidatePreferences(
+                new MemoryPatch(List.of(add())), Map.of(1,LIKE,3,"你好")));
         assertThrows(BizException.class,()->apply(MemorySnapshot.EMPTY,"删除",1,
                 new MemoryOperation(DELETE,null,null,null,"unknown",1,"删除",null)));
     }

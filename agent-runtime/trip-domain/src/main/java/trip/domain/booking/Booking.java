@@ -2,12 +2,10 @@ package trip.domain.booking;
 
 import lombok.Getter;
 import trip.BizException;
-import trip.domain.planning.TravelPolicy;
-import trip.domain.planning.TripEvaluation;
-import trip.domain.ticket.TicketAvailability;
-import trip.domain.trip.Trip;
+import trip.domain.planning.contract.BookableTripSnapshot;
 
 import java.time.Instant;
+import java.util.function.Supplier;
 
 /**
  * 预订聚合根。创建报价后等待用户明确决定，同一报价只允许一次确认或取消。
@@ -42,10 +40,28 @@ public final class Booking {
     /**
      * 排除已确认订单和待处理报价后，按当前行程和试算创建新的待确认预订。
      */
-    public static Booking open(TravelPolicy policy, Trip trip, TripEvaluation plan, TicketAvailability ticket,
+    public static Booking open(BookableTripSnapshot offer, int quoteSeconds,
                                BookingOrder previous, BookingQuote pending) {
-        if (BookingOrder.locked(previous) || pending != null) throw new BizException(409, "已有订单或待确认的报价。");
-        return new Booking(BookingService.freeze(policy, trip, plan, ticket), null);
+        if (locked(pending, previous)) throw new BizException(409, "已有订单或待确认的报价。");
+        return new Booking(BookingService.freeze(offer, quoteSeconds), null);
+    }
+
+    public static boolean locked(BookingQuote pending, BookingOrder order) {
+        return pending != null || BookingOrder.locked(order);
+    }
+
+    /**
+     * 已锁定的预订禁止更换房票方案，单独刷新推荐不触发此操作。
+     */
+    public static void requireEditable(BookingQuote pending, BookingOrder order) {
+        if (locked(pending, order)) throw new BizException("当前预订锁定了行程。");
+    }
+
+    /**
+     * 关联到会话的报价必须与该行程的可预订快照完全一致。
+     */
+    public void verifyOffer(BookableTripSnapshot current) {
+        BookingService.verify(quote, current);
     }
 
     /**
@@ -59,7 +75,7 @@ public final class Booking {
     /**
      * 待审批和已确认都会锁定行程，只有取消后才能重新调整。
      */
-    public boolean isTripLocked() { return order == null || BookingOrder.locked(order); }
+    public boolean isTripLocked() { return locked(getPending(), order); }
 
     /**
      * 预订只有一次状态推进，待确认为版本 0，处理后为版本 1。
@@ -69,7 +85,7 @@ public final class Booking {
     /**
      * 先确认决定指向当前未处理的报价。取消可直接完成，确认则须检查有效期并复核房票条件。
      */
-    public Booking decide(TravelPolicy policy, Trip trip, TripEvaluation plan, TicketAvailability ticket, BookingDecision decision) {
+    public Booking decide(BookingDecision decision, Supplier<BookableTripSnapshot> currentOffer) {
         requirePendingQuote(decision);
         if (!decision.isApproved()) return new Booking(quote, new BookingOrder(getQuoteId(), OrderStatus.DECLINED, 0));
 
@@ -78,7 +94,7 @@ public final class Booking {
          */
         if (Instant.now().getEpochSecond() >= quote.getExpiresAt())
             throw new BizException(409, "报价已过期，请取消后重新获取。");
-        BookingService.verify(policy, trip, plan, ticket, quote);
+        verifyOffer(currentOffer.get());
         return new Booking(quote, new BookingOrder(getQuoteId(), OrderStatus.CONFIRMED, quote.getTotalCny()));
     }
 

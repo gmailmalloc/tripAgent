@@ -1,7 +1,6 @@
 package trip.infrastructure.persistence;
 
 import trip.BizException;
-import trip.application.service.AggregateChanges;
 import trip.client.json.Json;
 import trip.domain.conversation.ChatSession;
 import trip.domain.conversation.ChatSessionRepository;
@@ -20,14 +19,8 @@ final class SQLiteChatSessionRepository implements ChatSessionRepository {
      */
     private final Connection db;
 
-    /**
-     * 记录写入前的会话，供事务结束时核对行程与预订引用的变化。
-     */
-    private final AggregateChanges changes;
-
-    SQLiteChatSessionRepository(Connection db, AggregateChanges changes) {
+    SQLiteChatSessionRepository(Connection db) {
         this.db = db;
-        this.changes = changes;
     }
 
     /**
@@ -58,19 +51,17 @@ final class SQLiteChatSessionRepository implements ChatSessionRepository {
     }
 
     /**
-     * 检查新旧版本连续，再按预期版本写入。写入成功后登记旧快照，供跨聚合校验使用。
+     * 检查新旧版本连续，再按预期版本写入。更新条数不符时报告版本冲突。
      */
     @Override
     public void save(ChatSession session, long expectedVersion) {
         if (expectedVersion < -1 || session.getVersion() != expectedVersion + 1)
             throw new BizException(409, "会话版本不连续，请刷新后重试。");
         boolean insert = expectedVersion == -1;
-        ChatSession before = insert ? null : find(session.getId());
         String sql = saveStatement(insert);
         try (PreparedStatement write = db.prepareStatement(sql)) {
             bindSession(write, session, insert ? session.getVersion() : expectedVersion);
             if (write.executeUpdate() != 1) throw new BizException(409, "对话已变更，请刷新后重试。");
-            if (changes != null) changes.sessionSaved(session.getId(), before);
         } catch (SQLException failure) {
             throw new JdbcFailure(failure);
         }

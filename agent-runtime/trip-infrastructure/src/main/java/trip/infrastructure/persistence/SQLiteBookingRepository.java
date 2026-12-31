@@ -1,7 +1,6 @@
 package trip.infrastructure.persistence;
 
 import trip.BizException;
-import trip.application.service.AggregateChanges;
 import trip.client.json.Json;
 import trip.domain.booking.Booking;
 import trip.domain.booking.BookingOrder;
@@ -22,13 +21,7 @@ final class SQLiteBookingRepository implements BookingRepository {
      */
     private final Connection db;
 
-    /**
-     * 登记已完成审批的预订，供事务提交前检查关联会话版本。
-     */
-    private final AggregateChanges changes;
-
-    SQLiteBookingRepository(Connection db, AggregateChanges changes) {
-        this.changes = changes;
+    SQLiteBookingRepository(Connection db) {
         this.db = db;
     }
 
@@ -59,7 +52,7 @@ final class SQLiteBookingRepository implements BookingRepository {
     }
 
     /**
-     * 新报价按唯一编号插入。已有预订只允许写入一次处理结果，成功后登记关联变更。
+     * 新报价按唯一编号插入。已有预订只允许写入一次处理结果。
      */
     @Override
     public void save(String sessionId, Booking booking, long expectedVersion) {
@@ -70,7 +63,6 @@ final class SQLiteBookingRepository implements BookingRepository {
             }
             verifyPendingQuote(booking, expectedVersion);
             writeOrder(sessionId, booking);
-            if (changes != null && expectedVersion >= 0) changes.bookingUpdated(sessionId, booking.getQuoteId());
         } catch (SQLException failure) {
             throw new JdbcFailure(failure);
         }

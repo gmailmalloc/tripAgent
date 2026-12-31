@@ -11,7 +11,7 @@ import trip.domain.booking.BookingDecision;
 import trip.domain.booking.OrderStatus;
 import trip.domain.trip.Trip;
 import trip.domain.trip.TripChanges;
-import trip.domain.trip.TripPlan;
+import trip.domain.trip.TripRepository.StoredTrip;
 import trip.infrastructure.persistence.SessionStore;
 
 import java.nio.file.Path;
@@ -21,7 +21,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -34,14 +33,14 @@ class AggregateRepositoryTest {
     private Path file() { return directory.resolve("trips.db"); }
     private Connection open() throws SQLException { return DriverManager.getConnection("jdbc:sqlite:" + file()); }
 
-    private static TripPlan itinerary() {
+    private static Trip itinerary() {
         AgentSnapshot.State s = TeachingScenario.planned().getState();
-        return new TripPlan(s.getTrip(),s.getPlan(),s.getTicket(),s.getRestaurants(),-1);
+        return s.restoreTrip();
     }
 
-    private static AgentSnapshot snapshot(TripPlan plan, Booking booking) {
-        return new AgentSnapshot(new AgentSnapshot.State(plan.getTrip(), plan.getPlan(), plan.getTicket(),
-                booking.getOrder(), Collections.emptyList(), null, plan.getRestaurants()), booking.getPending());
+    private static AgentSnapshot snapshot(Trip plan, Booking booking) {
+        return new AgentSnapshot(AgentSnapshot.State.from(plan, booking.getOrder(),
+                Collections.emptyList(), null), booking.getPending());
     }
 
     private String scalar(String sql) throws SQLException {
@@ -72,8 +71,9 @@ class AggregateRepositoryTest {
     @Test void writeFailureRollsBackAllThreeRoots() throws Exception {
         SessionStore store = OfflineBeans.store(file());
         ChatSession start = store.create();
-        TripPlan plan = itinerary();
-        Booking pending = Booking.open(OfflineBeans.policy(), plan.getTrip(), plan.getPlan(), plan.getTicket(), null, null);
+        Trip plan = itinerary();
+        Booking pending = Booking.open(plan.bookableSnapshot(OfflineBeans.policy()),
+                OfflineBeans.policy().getQuoteSeconds(), null, null);
         try (Connection db = open(); Statement sql = db.createStatement()) {
             sql.execute("CREATE TRIGGER fail BEFORE INSERT ON bookings BEGIN SELECT RAISE(ABORT, '模拟故障'); END");
         }
@@ -90,17 +90,19 @@ class AggregateRepositoryTest {
         SessionStore store = OfflineBeans.store(file());
         ChatSession a = store.create();
         ChatSession b = store.create();
-        TripPlan plan = itinerary();
-        String id = plan.getTrip().getTripId();
-        Booking pending = Booking.open(OfflineBeans.policy(), plan.getTrip(), plan.getPlan(), plan.getTicket(), null, null);
+        Trip plan = itinerary();
+        String id = plan.getTripId();
+        Booking pending = Booking.open(plan.bookableSnapshot(OfflineBeans.policy()),
+                OfflineBeans.policy().getQuoteSeconds(), null, null);
         store.transactional((sessions, trips, bookings) -> {
             trips.save(a.getId(), plan, -1);
             bookings.save(a.getId(), pending, -1);
             return null;
         });
-        TripPlan read = store.transactional((sessions, trips, bookings) -> trips.find(id));
-        assertTrue(plan.sameContent(read));
-        assertEquals(0, read.getStorageVersion());
+        StoredTrip loaded = store.transactional((sessions, trips, bookings) -> trips.load(id));
+        Trip read = loaded.getTrip();
+        assertEquals(plan, read);
+        assertEquals(0, loaded.getStorageVersion());
         assertEquals(0, store.get(a.getId()).getVersion());
         assertThrows(BizException.class, () -> store.transactional((sessions, trips, bookings) -> {
             trips.save(b.getId(), read, 0);
@@ -114,17 +116,18 @@ class AggregateRepositoryTest {
         assertEquals(0, store.get(b.getId()).getVersion());
         store.transactional((sessions, trips, bookings) -> {
             assertEquals(pending.getQuote(), bookings.find(pending.getQuoteId()).getQuote());
-            trips.save(a.getId(), new TripPlan(read.getTrip(),read.getPlan(),null,read.getRestaurants(),0),0);
-            assertEquals(1, trips.find(id).getStorageVersion());
+            trips.save(a.getId(), read.clearAvailability(),0);
+            assertEquals(1, trips.load(id).getStorageVersion());
             assertNull(trips.find(id).getTicket());
-            assertEquals(read.getTrip().getVersion(), trips.find(id).getTrip().getVersion());
+            assertEquals(read.getVersion(), trips.find(id).getVersion());
             return null;
         });
         assertThrows(BizException.class, () -> store.transactional((sessions, trips, bookings) -> {
             trips.save(a.getId(),read,0);
             return null;
         }));
-        Booking declined = pending.decide(OfflineBeans.policy(), plan.getTrip(),plan.getPlan(),plan.getTicket(),new BookingDecision(pending.getQuoteId(),false));
+        Booking declined = pending.decide(new BookingDecision(pending.getQuoteId(), false),
+                () -> fail("取消不应重新核价"));
         store.transactional((sessions, trips, bookings) -> {
             bookings.save(a.getId(),declined,0);
             return null;
@@ -153,15 +156,13 @@ class AggregateRepositoryTest {
 
     @Test void independentUpdateInvalidatesPriorConversationAndCheckpointVersion() throws Exception {
         SessionStore store = OfflineBeans.store(file());
-        TripPlan plan = itinerary();
-        AgentSnapshot snapshot = new AgentSnapshot(new AgentSnapshot.State(plan.getTrip(), plan.getPlan(), plan.getTicket(),
-                null, Collections.emptyList(), null, plan.getRestaurants()), null);
+        Trip plan = itinerary();
+        AgentSnapshot snapshot = new AgentSnapshot(AgentSnapshot.State.from(plan, null, Collections.emptyList(), null), null);
         AgentResult result = new AgentResult(snapshot, "已查票", Collections.emptyList());
         ChatSession start = store.commit(store.create().next("帮我查票", 1, 2, result));
         store.transactional((sessions, trips, bookings) -> {
-            TripPlan read = trips.find(plan.getTrip().getTripId());
-            trips.save(start.getId(), new TripPlan(read.getTrip(), read.getPlan(), null, read.getRestaurants(),
-                    read.getStorageVersion()), read.getStorageVersion());
+            StoredTrip read = trips.load(plan.getTripId());
+            trips.save(start.getId(), read.getTrip().clearAvailability(), read.getStorageVersion());
             return null;
         });
         ChatSession refreshed = store.get(start.getId());
@@ -176,31 +177,35 @@ class AggregateRepositoryTest {
     @Test void newItineraryCannotReuseObsoletePriceOrAvailability() throws Exception {
         SessionStore store = OfflineBeans.store(file());
         ChatSession owner = store.create();
-        TripPlan prior = itinerary();
-        Trip changed = prior.getTrip().update(Json.read("{\"qty\":4}", TripChanges.class));
-        for (TripPlan stale : Arrays.asList(
-                new TripPlan(changed, prior.getPlan(), null, prior.getRestaurants(), -1),
-                new TripPlan(changed, null, prior.getTicket(), prior.getRestaurants(), -1))) {
-            assertEquals(409, assertThrows(BizException.class, () -> store.transactional((sessions, trips, bookings) -> {
-                trips.save(owner.getId(), stale, -1);
-                return null;
-            })).getStatus());
-        }
+        Trip prior = itinerary();
+        Trip changed = prior.update(Json.read("{\"qty\":4}", TripChanges.class));
+        assertNull(changed.getPlan());
+        assertNull(changed.getTicket());
+        assertEquals(409, assertThrows(BizException.class, () -> store.transactional((sessions, trips, bookings) -> {
+            Trip stale = Trip.restore(changed, prior.getPlan(), null, prior.getRestaurants());
+            trips.save(owner.getId(), stale, -1);
+            return null;
+        })).getStatus());
+        assertEquals(409, assertThrows(BizException.class, () -> store.transactional((sessions, trips, bookings) -> {
+            Trip stale = Trip.restore(changed, null, prior.getTicket(), prior.getRestaurants());
+            trips.save(owner.getId(), stale, -1);
+            return null;
+        })).getStatus());
         assertEquals("0", scalar("SELECT COUNT(*) FROM trips"));
     }
 
     @Test void pendingAndConfirmedBookingsProtectBothTheTripAndTheReferences() throws Exception {
         SessionStore store = OfflineBeans.store(file());
-        TripPlan plan = itinerary();
-        Booking pending = Booking.open(OfflineBeans.policy(), plan.getTrip(), plan.getPlan(), plan.getTicket(), null, null);
+        Trip plan = itinerary();
+        Booking pending = Booking.open(plan.bookableSnapshot(OfflineBeans.policy()),
+                OfflineBeans.policy().getQuoteSeconds(), null, null);
         ChatSession session = store.commit(store.create().next("申请报价", 1, 2, new AgentResult(
                 snapshot(plan, pending), "待确认", Collections.emptyList())));
         String id = session.getId();
         for (int i = 0; i < 2; i++) {
             assertThrows(BizException.class, () -> store.transactional((sessions, trips, bookings) -> {
-                TripPlan saved = trips.find(plan.getTrip().getTripId());
-                trips.save(id, new TripPlan(saved.getTrip(), saved.getPlan(), null, saved.getRestaurants(),
-                        saved.getStorageVersion()), saved.getStorageVersion());
+                StoredTrip saved = trips.load(plan.getTripId());
+                trips.save(id, saved.getTrip().clearAvailability(), saved.getStorageVersion());
                 return null;
             }));
             assertThrows(BizException.class, () -> store.transactional((sessions, trips, bookings) -> {
@@ -212,8 +217,8 @@ class AggregateRepositoryTest {
             assertEquals(plan.getTicket(), store.get(id).getSnapshot().getState().getTicket());
             assertEquals(pending.getQuote(), store.get(id).getQuote());
             if (i == 0) {
-                Booking confirmed = pending.decide(OfflineBeans.policy(), plan.getTrip(), plan.getPlan(), plan.getTicket(),
-                        new BookingDecision(pending.getQuoteId(), true));
+                Booking confirmed = pending.decide(new BookingDecision(pending.getQuoteId(), true),
+                        () -> plan.bookableSnapshot(OfflineBeans.policy()));
                 store.transactional((sessions, trips, bookings) -> {
                     bookings.save(id, confirmed, 0);
                     return null;
@@ -237,5 +242,42 @@ class AggregateRepositoryTest {
         assertEquals(640,state.getOrder().getTotalCny());
         assertEquals(OrderStatus.CONFIRMED,state.getOrder().getStatus());
         assertEquals("龙井虾仁",state.getRestaurants().get(0).getSpecialty());
+    }
+
+    @Test
+    void queryUsesCommittedSnapshotWhileAnotherConnectionHoldsAWriteReservation() throws Exception {
+        SessionStore store = OfflineBeans.store(file());
+        ChatSession initial = store.create();
+        try (Connection db = open(); Statement sql = db.createStatement()) {
+            sql.execute("BEGIN IMMEDIATE");
+            try {
+                sql.executeUpdate("UPDATE sessions SET title='未提交的标题'");
+                assertEquals(initial.getTitle(), store.get(initial.getId()).getTitle());
+            } finally {
+                sql.execute("ROLLBACK");
+            }
+        }
+    }
+
+    @Test
+    void unchangedTravelAndBookingRowsAreNotRewrittenOnQuery() throws Exception {
+        SessionStore store = OfflineBeans.store(file());
+        ChatSession session = store.create();
+        List<HangzhouRecording.Turn> turns = HangzhouRecording.turns();
+        for (int n : new int[] {3, 15, 18}) {
+            HangzhouRecording.Turn turn = turns.get(n - 1);
+            AgentResult result = TeachingScenario.play(session.getSnapshot(), turn);
+            session = store.commit(session.next(turn.getText(), n, n + 0.1, result));
+        }
+        try (Connection db = open(); Statement sql = db.createStatement()) {
+            sql.execute("CREATE TRIGGER no_trip_change BEFORE UPDATE ON trips BEGIN SELECT RAISE(ABORT,'行程被重写'); END");
+            sql.execute("CREATE TRIGGER no_order_change BEFORE UPDATE ON bookings BEGIN SELECT RAISE(ABORT,'订单被重写'); END");
+        }
+        HangzhouRecording.Turn query = turns.get(3);
+        AgentResult result = TeachingScenario.play(session.getSnapshot(), query);
+        ChatSession saved = store.commit(session.next(query.getText(), 19, 19.1, result));
+        assertEquals(session.getVersion() + 1, saved.getVersion());
+        assertEquals(session.getTripStorageVersion(), saved.getTripStorageVersion());
+        assertEquals(session.getBookingStorageVersion(), saved.getBookingStorageVersion());
     }
 }

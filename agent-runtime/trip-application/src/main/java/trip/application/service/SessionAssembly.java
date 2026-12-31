@@ -11,12 +11,11 @@ import trip.domain.booking.BookingQuote;
 import trip.domain.booking.BookingRepository;
 import trip.domain.conversation.ChatSessionRepository;
 import trip.domain.trip.Trip;
-import trip.domain.trip.TripPlan;
+import trip.domain.trip.TripRepository.StoredTrip;
 import trip.domain.trip.TripRepository;
 
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.Collections;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -42,9 +41,14 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
         return trip.domain.conversation.ChatSession.create(id, now.getEpochSecond() + now.getNano() / 1_000_000_000.0);
     }
 
+    /**
+     * 三个聚合需要来自同一读取时刻。单纯加载会话不进入写事务或登记聚合变更。
+     */
+    protected abstract <T> T readSnapshot(Work<T> work) throws SQLException;
+
     @Override
     public ChatSession get(String id) throws SQLException {
-        return transactional((sessions, trips, bookings) -> load(id, sessions, trips, bookings));
+        return readSnapshot((sessions, trips, bookings) -> load(id, sessions, trips, bookings));
     }
 
     /**
@@ -53,7 +57,7 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
     private ChatSession load(String id, ChatSessionRepository sessions, TripRepository trips, BookingRepository bookings) {
         trip.domain.conversation.ChatSession root = sessions.find(id);
         if (root == null) throw new BizException(404, "对话不存在。");
-        TripPlan trip = root.getTripId() == null ? null : trips.find(root.getTripId());
+        StoredTrip trip = root.getTripId() == null ? null : trips.load(root.getTripId());
         Booking booking = root.getQuoteId() == null ? null : bookings.find(root.getQuoteId());
         if ((root.getTripId() != null && trip == null) || (root.getQuoteId() != null && booking == null))
             throw new BizException(409, "行程或预订记录缺失，不能继续写入。");
@@ -63,19 +67,13 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
     /**
      * 将三个聚合组装为对话快照，另存各自的仓储版本供提交时比对。
      */
-    private ChatSession assemble(trip.domain.conversation.ChatSession root, TripPlan plan, Booking booking) {
+    private ChatSession assemble(trip.domain.conversation.ChatSession root, StoredTrip stored, Booking booking) {
+        Trip trip = stored == null ? Trip.empty() : stored.getTrip();
         BookingOrder order = booking == null ? null : booking.getOrder();
-        AgentSnapshot.State state = snapshotState(root, plan, order);
+        AgentSnapshot.State state = AgentSnapshot.State.from(trip, order, ChatSession.history(root), ChatSession.summary(root));
         AgentSnapshot snapshot = new AgentSnapshot(state, booking == null ? null : booking.getPending());
         return ChatSession.from(root, snapshot, booking == null ? null : booking.getQuote(),
-                plan == null ? -1 : plan.getStorageVersion(), booking == null ? -1 : booking.getVersion());
-    }
-
-    private AgentSnapshot.State snapshotState(trip.domain.conversation.ChatSession root, TripPlan plan, BookingOrder order) {
-        return new AgentSnapshot.State(plan == null ? Trip.empty() : plan.getTrip(),
-                plan == null ? null : plan.getPlan(), plan == null ? null : plan.getTicket(),
-                order, ChatSession.history(root), ChatSession.summary(root),
-                plan == null ? Collections.emptyList() : plan.getRestaurants());
+                stored == null ? -1 : stored.getStorageVersion(), booking == null ? -1 : booking.getVersion());
     }
 
     @Override
@@ -87,26 +85,28 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
     }
 
     /**
-     * 在同一事务中写入并重新读取，确保返回的是实际保存后的版本。
+     * 在事务外重建完整聚合。只有问答与本轮实际改变的业务状态需要原子提交。
+     * 读写期间不调用模型和外部供应商，失败时不能留下单独成功的消息或订单。
      */
     @Override
     public ChatSession commit(ChatSession next) throws SQLException {
+        Trip trip = next.getSnapshot().getState().restoreTrip();
+        Booking booking = reservation(next);
         return transactional((sessions, trips, bookings) -> {
-            persist(next, sessions, trips, bookings);
+            trip.domain.conversation.ChatSession prior = requireCurrent(sessions, next);
+            if (!trip.equals(Trip.empty())) saveTrip(next, trip, prior.getTripId(), trips);
+            if (booking != null) saveBooking(next, booking, prior.getQuoteId(), bookings);
+            String quoteId = booking == null ? null : booking.getQuoteId();
+            sessions.save(next.conversation(trip.getTripId(), quoteId), prior.getVersion());
             return load(next.getId(), sessions, trips, bookings);
         });
     }
 
-    /**
-     * 未填写行程且没有推荐结果时，跳过空行程的持久化。
-     */
-    private static TripPlan itinerary(ChatSession dto) {
-        AgentSnapshot.State state = dto.getSnapshot().getState();
-        Trip trip = state.getTrip();
-        if (trip.getVersion() == 0 && trip.equals(Trip.empty()) &&
-                trip.getSchedule().isEmpty() && state.getPlan() == null && state.getTicket() == null && state.getRestaurants().isEmpty())
-            return null;
-        return new TripPlan(trip, state.getPlan(), state.getTicket(), state.getRestaurants(), dto.getTripStorageVersion());
+    private trip.domain.conversation.ChatSession requireCurrent(ChatSessionRepository sessions, ChatSession next) {
+        trip.domain.conversation.ChatSession prior = sessions.find(next.getId());
+        if (prior == null || prior.getVersion() != next.getVersion() - 1)
+            throw new BizException(409, "对话已变更，请刷新后重试。");
+        return prior;
     }
 
     /**
@@ -121,35 +121,17 @@ public abstract class SessionAssembly implements SessionGateway, AggregateUnitOf
     }
 
     /**
-     * 先校验上一版会话，再保存会话引用及发生变化的行程和预订。
-     * 关联一致性由事务结束前的 {@link AggregateChanges#finish} 统一检查。
+     * 只改偏好、查询已有信息或确认原报价时，行程仓储版本保持不变。
      */
-    private void persist(ChatSession dto, ChatSessionRepository sessions, TripRepository trips,
-                         BookingRepository bookings) {
-        TripPlan plan = itinerary(dto);
-        Booking booking = reservation(dto);
-        String tripKey = plan == null ? null : plan.getTrip().getTripId();
-        String quoteId = booking == null ? null : booking.getQuoteId();
-        trip.domain.conversation.ChatSession prior = sessions.find(dto.getId());
-        if (prior == null || prior.getVersion() != dto.getVersion() - 1)
-            throw new BizException(409, "对话已变更，请刷新后重试。");
-
-        sessions.save(dto.conversation(tripKey, quoteId), dto.getVersion() - 1);
-        if (plan != null) saveTrip(dto, plan, prior.getTripId(), trips);
-        if (booking != null) saveBooking(dto, booking, prior.getQuoteId(), bookings);
-    }
-
-    /**
-     * 同一行程按仓储版本做乐观锁检查，内容未变时跳过写入。
-     */
-    private void saveTrip(ChatSession dto, TripPlan plan, String previousId, TripRepository trips) {
-        String tripId = plan.getTrip().getTripId();
-        boolean sameTrip = tripId.equals(previousId);
-        TripPlan existing = sameTrip ? trips.find(tripId) : null;
-        if (sameTrip && (existing == null || existing.getStorageVersion() != dto.getTripStorageVersion()))
+    private void saveTrip(ChatSession dto, Trip trip, String previousId, TripRepository trips) {
+        if (previousId == null || !previousId.equals(trip.getTripId())) {
+            trips.save(dto.getId(), trip, -1);
+            return;
+        }
+        StoredTrip stored = trips.load(previousId);
+        if (stored == null || stored.getStorageVersion() != dto.getTripStorageVersion())
             throw new BizException(409, "行程已变更，请刷新后重试。");
-        if (!plan.sameContent(existing))
-            trips.save(dto.getId(), plan, sameTrip ? dto.getTripStorageVersion() : -1);
+        if (!trip.equals(stored.getTrip())) trips.save(dto.getId(), trip, stored.getStorageVersion());
     }
 
     /**
